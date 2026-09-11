@@ -5,6 +5,7 @@
 
 #include "cot_relay.h"
 
+#include "cot_validate.h"
 #include "esp_check.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -96,18 +97,18 @@ static void send_via(esp_netif_t *netif, cot_relay_counters_t *counters, const v
  * being disabled in cot_relay_start(): if a datagram we transmitted ever
  * comes back to us (loopback default changing, an upstream device reflecting
  * the group, or our own inject() echoing), its source address is one of our
- * own interface addresses and we must not forward it again. */
+ * own interface addresses and we must not forward it again. The actual
+ * comparison is cot_relay_is_own_address() (main/cot_validate.c) - pulled out
+ * so it's host-testable; this function's own job is just resolving the two
+ * live netif addresses (0 on failure, matching cot_relay_is_own_address()'s
+ * own "0 means no address yet" contract) before handing them over. */
 static bool is_own_address(const struct in_addr *addr)
 {
-    struct in_addr self;
-
-    if (get_netif_addr(s_netif_a, &self) == ESP_OK && self.s_addr != 0 && self.s_addr == addr->s_addr) {
-        return true;
-    }
-    if (get_netif_addr(s_netif_b, &self) == ESP_OK && self.s_addr != 0 && self.s_addr == addr->s_addr) {
-        return true;
-    }
-    return false;
+    struct in_addr netif_a_addr = { 0 };
+    struct in_addr netif_b_addr = { 0 };
+    get_netif_addr(s_netif_a, &netif_a_addr); /* leaves .s_addr at 0 on failure */
+    get_netif_addr(s_netif_b, &netif_b_addr);
+    return cot_relay_is_own_address(addr->s_addr, netif_a_addr.s_addr, netif_b_addr.s_addr);
 }
 
 static void relay_task(void *arg)
@@ -213,12 +214,14 @@ static void relay_task(void *arg)
             continue;
         }
 
-        if (dest_addr.s_addr != s_group_dest.sin_addr.s_addr) {
+        if (!cot_relay_dest_matches_group(dest_addr.s_addr, s_group_dest.sin_addr.s_addr)) {
             /* Not addressed to the configured CoT group - a stray unicast,
              * broadcast, or different-multicast-group datagram that happens
              * to share this port. Counted, not logged per-packet: a flood of
              * these (deliberate or not) shouldn't itself become a logging
-             * flood - see cot_relay_get_wrong_dest_drops(). */
+             * flood - see cot_relay_get_wrong_dest_drops(). The check itself
+             * (review finding F09) is cot_relay_dest_matches_group()
+             * (main/cot_validate.c), pulled out so it's host-testable. */
             s_wrong_dest_drops++;
             continue;
         }

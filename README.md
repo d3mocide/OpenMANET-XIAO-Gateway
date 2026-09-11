@@ -316,8 +316,14 @@ main/
 ├── downlink_halow_ap.c  HaLow radio in AP mode for other XIAOs to join (relay role) - confirmed on
                         real hardware (leaf associates, NAT + CoT relay come up behind it)
 ├── dns_forward.c        DNS forwarding on the relay's downlink for statically-addressed HaLow leaves
+├── dns_parse.c          pure DNS message parsing pulled out of dns_forward.c - host-testable, no
+                        ESP-IDF dependency (main/host_tests/test_dns_parse.c)
 ├── ip_forward_nat.c     DNS propagation + uplink as default route + NAPT on the downlink netif
 ├── cot_relay.c          ATAK CoT multicast relay (239.2.3.1:6969) between both netifs
+├── cot_validate.c       pure destination/loopback checks pulled out of cot_relay.c - host-testable,
+                        no ESP-IDF dependency (main/host_tests/test_cot_validate.c)
+├── net_validate.c       pure subnet/security-mode validation pulled out of provisioning.c -
+                        host-testable, no ESP-IDF dependency (main/host_tests/test_net_validate.c)
 ├── status_led.c         on-board LED as a link-state indicator (no cable, no phone needed)
 ├── factory_reset.c      BOOT-button hold restores default config
 ├── log_buffer.c         in-RAM ring of recent logs, served at /api/log

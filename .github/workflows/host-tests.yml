@@ -38,5 +38,24 @@ jobs:
               -o /tmp/test_net_validate
           /tmp/test_net_validate
 
+      # main/dns_parse.c and main/cot_validate.c never needed an ESP-IDF type
+      # (unlike net_validate.c above, both compile identically on the target
+      # and here - no ESP_PLATFORM shim), so these two are plain host builds.
+      - name: Build and run main/dns_parse.c host tests
+        run: |
+          set -eu
+          gcc -Wall -Wextra -Werror -std=c11 -I main \
+              main/dns_parse.c main/host_tests/test_dns_parse.c \
+              -o /tmp/test_dns_parse
+          /tmp/test_dns_parse
+
+      - name: Build and run main/cot_validate.c host tests
+        run: |
+          set -eu
+          gcc -Wall -Wextra -Werror -std=c11 -I main \
+              main/cot_validate.c main/host_tests/test_cot_validate.c \
+              -o /tmp/test_cot_validate
+          /tmp/test_cot_validate
+
       - name: Run patch_vendored_halow.py regression tests
         run: python3 main/host_tests/test_patch_vendored_halow.py -v

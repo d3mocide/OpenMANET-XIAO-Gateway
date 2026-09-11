@@ -2,6 +2,7 @@
 
 #include "dns_forward.h"
 
+#include "dns_parse.h"
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_random.h"
@@ -135,76 +136,16 @@ static uint16_t alloc_upstream_txn_id(void)
     return id;
 }
 
-/* Copies the single question (QNAME+QTYPE+QCLASS) out of a DNS message into
- * out, for later exact comparison between a query and its reply - RFC 5452
- * §9.2's third matching field alongside transaction ID and source
- * address:port. Deliberately narrow: rejects (returns false on) compression
- * pointers in the question section, which a well-formed query never uses
- * (there is nothing earlier in the message to point at) and a well-formed
- * reply's echoed question normally doesn't either - treating either as
- * malformed here is a bounded simplification for a forwarder, not a general
- * DNS parser, and fails closed (no match) rather than mis-parsing. */
-static bool extract_question(const uint8_t *msg, size_t msg_len, uint8_t *out, size_t out_cap,
-                              size_t *out_len)
-{
-    if (msg_len < 12) {
-        return false;
-    }
-    uint16_t qdcount = ((uint16_t)msg[4] << 8) | msg[5];
-    if (qdcount < 1) {
-        return false;
-    }
-
-    size_t start = 12;
-    size_t pos = start;
-    for (;;) {
-        if (pos >= msg_len) {
-            return false; /* ran off the end mid-label */
-        }
-        uint8_t label_len = msg[pos];
-        if (label_len == 0) {
-            pos++;
-            break; /* root label */
-        }
-        if ((label_len & 0xC0) != 0 || label_len > 63) {
-            return false; /* compression pointer, or a length RFC 1035 forbids */
-        }
-        pos += 1 + (size_t)label_len;
-        if (pos > msg_len) {
-            return false;
-        }
-    }
-    if (pos + 4 > msg_len) {
-        return false; /* no room for QTYPE+QCLASS */
-    }
-    pos += 4;
-
-    size_t qlen = pos - start;
-    if (qlen > out_cap) {
-        return false;
-    }
-    memcpy(out, msg + start, qlen);
-    *out_len = qlen;
-    return true;
-}
+/* dns_extract_question()/dns_header_valid() used to live here as
+ * extract_question()/dns_header_valid() - moved to main/dns_parse.c so
+ * they're host-testable (main/host_tests/test_dns_parse.c), same reasoning
+ * as main/net_validate.c's own extraction. Neither function ever touched
+ * anything but raw bytes, so the move is a pure relocation - see
+ * dns_parse.h for their doc comments, carried over verbatim. */
 
 static bool sockaddr_in_equal(const struct sockaddr_in *a, const struct sockaddr_in *b)
 {
     return a->sin_addr.s_addr == b->sin_addr.s_addr && a->sin_port == b->sin_port;
-}
-
-/* Rejects anything shorter than a DNS header (RFC 1035 §4.1.1 - the F04
- * finding's "messages as short as two bytes are accepted" gap) and enforces
- * the QR bit matches which direction this message arrived from: a leaf's
- * query must have QR=0, an upstream reply must have QR=1. Guards against a
- * reflected/injected "reply" that is actually a query shape, or vice versa. */
-static bool dns_header_valid(size_t len, const uint8_t *buf, bool expect_response)
-{
-    if (len < 12) {
-        return false;
-    }
-    bool qr = (buf[2] & 0x80) != 0;
-    return qr == expect_response;
 }
 
 /* Evicts the oldest slot if the table is full - matches this project's
@@ -288,7 +229,7 @@ static void dns_forward_task(void *arg)
                 uint8_t question[DNS_QUESTION_MAX];
                 size_t question_len;
                 if (!dns_header_valid((size_t)len, buf, /*expect_response=*/false) ||
-                    !extract_question(buf, (size_t)len, question, sizeof(question), &question_len)) {
+                    !dns_extract_question(buf, (size_t)len, question, sizeof(question), &question_len)) {
                     ESP_LOGW(TAG, "dropped a malformed/non-query DNS message from a leaf");
                 } else {
                     struct sockaddr_in upstream_addr;
@@ -361,7 +302,7 @@ static void dns_forward_task(void *arg)
                 } else {
                     uint8_t question[DNS_QUESTION_MAX];
                     size_t question_len;
-                    if (!extract_question(buf, (size_t)len, question, sizeof(question), &question_len) ||
+                    if (!dns_extract_question(buf, (size_t)len, question, sizeof(question), &question_len) ||
                         question_len != slot->question_len ||
                         memcmp(question, slot->question, question_len) != 0) {
                         ESP_LOGW(TAG, "dropped a DNS reply whose question didn't match the pending query");

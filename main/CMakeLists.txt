@@ -17,10 +17,12 @@ idf_component_register(
         "link_history.c"
         "auth.c"
         "dns_forward.c"
+        "dns_parse.c"
         "heap_guard.c"
         "tls_identity.c"
         "radio_control.c"
         "net_validate.c"
+        "cot_validate.c"
     INCLUDE_DIRS "."
     REQUIRES
         esp_wifi
