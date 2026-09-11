@@ -586,6 +586,25 @@ test.
    `main/provisioning.c`).
 2. You should get a `172.16.50.x` address.
 3. Browse to `http://172.16.50.1/`.
+4. **First visit on a never-claimed device**: the page forces a password-set form before anything
+   else works (`main/auth.c`/`.h`, review finding F03) — there is no default or shared admin login.
+   The form also asks for a one-time **Setup Code**, which the SoftAP/web UI side can never show you
+   itself (that would defeat its purpose: proving you have physical USB access to the device, not
+   merely Wi-Fi range, before you can claim it). Get the code one of three ways, in order of
+   convenience:
+   - The web flasher page (`docs/index.html`, deployed to GitHub Pages) has a **Read Setup Code
+     from Device** button that reads it straight off the USB serial connection via Web Serial - no
+     terminal needed. Works any time the device is plugged in and running this firmware, not just
+     right after flashing.
+   - `gwcfg-show-setup-secret` over a serial terminal (115200 baud) - re-readable any time the
+     window is still open, not just at boot.
+   - The one-time `device setup code: ...` line logged the first time an unclaimed device boots.
+
+   The claim window is a boot count, not a wall-clock timeout (`AUTH_ONBOARDING_BOOT_BUDGET`, 10
+   boots, `main/auth.c`) — it survives being left unclaimed for a while, but closes for good after
+   that many boots and does not reopen on its own. `gwcfg-reopen-onboarding` (physically-present
+   console access only) issues a fresh code if that happens before the device is ever claimed; once
+   a password is set, neither this nor the setup code applies again — ordinary sign-in takes over.
 
 That is the whole of step 4: the SoftAP, its DHCP server and the web UI, with the uplink out of the
 picture. Everything from here needs the uplink `up`.

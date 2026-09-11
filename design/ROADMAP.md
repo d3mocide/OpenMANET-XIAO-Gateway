@@ -27,8 +27,13 @@ you're picking the project back up.**
   done (`link_history.c` now caches both uplinks' RSSI from its existing periodic sample;
   `uplink_halow_scan()` is now a thin blocking wrapper over a non-blocking start/poll/cache-read
   primitive, so `web_ui.c`'s scan endpoint no longer holds the single-threaded httpd task hostage
-  for a scan's full duration), both hardware-verified. The one still-open P0 is a power-delivery
-  regression tracked under F06, seen on both bench boards - a powered hub is the next planned test)
+  for a scan's full duration), both hardware-verified. The host-side regression suite was extended
+  to `dns_forward.c`/`cot_relay.c`'s pure logic (`main/dns_parse.c`, `main/cot_validate.c`, 30 new
+  tests, both proven to catch their original bugs by deliberate reintroduction) and the F03
+  setup-code flow's docs/web-flasher gap was closed (`design/HARDWARE.md`, a new **Read Setup Code
+  from Device** button in `docs/index.html`) - both build-verified only, boards offline for the
+  night. The one still-open P0 is a power-delivery regression tracked under F06, seen on both bench
+  boards - a powered hub is the next planned test)
 
 Keep this file current: tick the checklist when a step passes, move an item out of "not built yet"
 when it lands, and add to "settled decisions" rather than re-arguing one. Historical detail
@@ -527,6 +532,23 @@ errors, zero warnings, binary size unchanged at 41% free. Not yet verified on ha
       nodes came back at default config after cable reseating and had to be reprovisioned - a
       real-world case for F14's eventual "power loss during save recovers coherently" acceptance
       criterion, not a defect introduced here.
+
+      **Setup docs/web flasher caught up 2026-09-11**: `design/HARDWARE.md`'s Step 4 and
+      `docs/index.html`'s "After flashing" instructions never mentioned the setup-code requirement
+      this finding added - both still read as if the first-use form only ever asked for a password.
+      Fixed by documenting the code, its three retrieval paths, and the boot-count claim window in
+      `HARDWARE.md`, and by adding a **Read Setup Code from Device** button to the web flasher page
+      (`docs/index.html`) that runs `gwcfg-show-setup-secret` over a fresh Web Serial connection and
+      displays the result - the same physical-USB-presence proof a serial terminal gives, just
+      without requiring the operator to know one. Deliberately *not* a new way to obtain the code
+      (that would defeat its own purpose): it opens its own separate Web Serial connection to the
+      device, entirely apart from the SoftAP/HTTPS side the rest of the setup flow uses, and the
+      code is displayed locally in the browser, never sent anywhere over a network. Browsers without
+      Web Serial (Firefox, Safari) get a fallback pointing at the same console command. **Not yet
+      hardware-verified** - written and reviewed for correctness (HTML/JS structure checked, Web
+      Serial teardown sequence matched to Chrome's own documented order to avoid a
+      `port.close()`-while-locked error) while the boards were offline for the night; needs a real
+      browser-to-device run before this line can say more than that.
 - [x] F15 (challenge table + absolute session cap; credential-revision race checked and found already
       safe) — P2 — auth challenge state is single/global, not per-transaction. **Verified the
       review's three named issues individually rather than assuming all applied**: (1) a single
@@ -922,11 +944,29 @@ errors, zero warnings, binary size unchanged at 41% free. Not yet verified on ha
       results exactly, not just building cleanly.
 
       **Left open, deliberately**: hardware-in-the-loop testing (would need self-hosted runners
-      wired to real boards - a different, larger kind of infrastructure than this) and extending
-      coverage to the other pure-logic candidates noted but not pulled in this pass - `dns_forward.c`'s
-      question-parsing/truncation logic (F04/F05) and `cot_relay.c`'s destination-group check (F09)
-      are the next-best candidates by the same "pure logic, real bug already found here" bar this
-      pass used to choose its first two.
+      wired to real boards - a different, larger kind of infrastructure than this).
+
+      **Extended 2026-09-11** to the two candidates named above. `dns_forward.c`'s question-parsing
+      (`extract_question()`) and header-validation (`dns_header_valid()`) logic moved to
+      `main/dns_parse.c`/`.h` unchanged, byte-for-byte - neither function ever touched an ESP-IDF
+      type, so unlike `net_validate.c` there's no `ESP_PLATFORM` shim needed at all, just a plain
+      relocation. `cot_relay.c`'s F09 destination-group check and its loopback check
+      (`is_own_address()`) moved to `main/cot_validate.c`/`.h` as
+      `cot_relay_dest_matches_group()`/`cot_relay_is_own_address()`; the loopback check needed a
+      small real refactor, not just a cut-and-paste, since the original read two live netif
+      addresses via `esp_netif_get_ip_info()` inline - it now takes already-resolved addresses as
+      plain `uint32_t` parameters (0 = "no address yet", matching the original's own
+      `self.s_addr != 0` guard), with `cot_relay.c` keeping the two `get_netif_addr()` calls and
+      handing the results in. 19 new tests (`test_dns_parse.c`) + 11 new tests
+      (`test_cot_validate.c`), wired into `host-tests.yml` alongside the existing suite. Both
+      proven to have real teeth the same way the first pass was: deliberately reintroducing each
+      original bug (F04's missing length check, F09's missing destination check) and confirming the
+      new tests fail (3/19 and 4/11 respectively) before restoring the real files from a backup,
+      verified via `diff`. `idf.py build` clean (zero errors/warnings, binary size unchanged within
+      noise - two extra function-call indirections). **Not yet hardware-verified**: the boards went
+      offline for the night right as this landed, so this is build-verified only pending the next
+      hardware session - unlike every other entry in this tracker, there is no live-hardware
+      confirmation line here yet.
 
 ### Stage F — measured optimization (needs A–D)
 - [x] Cache radio/status into one supervisor snapshot (removes concurrent driver calls from HTTP/timer paths) -

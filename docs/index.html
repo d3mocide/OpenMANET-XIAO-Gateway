@@ -326,6 +326,74 @@
     font-size: 0.8rem;
     color: var(--color-muted);
   }
+
+  /* Setup-code reader panel - same bracketed-HUD treatment as .panel above,
+     but its own class since it holds a button + result area, not just text. */
+  .setup-code-panel {
+    position: relative;
+    background: var(--color-surface);
+    border: 1px solid var(--color-line);
+    padding: 1.1rem 1.25rem;
+    margin: 1.25rem 0;
+  }
+  .setup-code-panel h3 {
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+    margin: 0 0 0.6rem;
+  }
+  .setup-code-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-family: var(--font-mono);
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--color-ink);
+    background: var(--color-bg);
+    border: 1px solid var(--color-line);
+    padding: 0.6rem 1.1rem;
+    cursor: pointer;
+  }
+  .setup-code-btn:hover { border-color: var(--color-accent); }
+  .setup-code-result {
+    margin-top: 0.85rem;
+    font-size: 0.88rem;
+  }
+  .setup-code-result:empty { margin-top: 0; }
+  .setup-code-value {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+  }
+  .setup-code-value code {
+    font-size: 1.05rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    padding: 0.35rem 0.6rem;
+    color: var(--color-accent);
+    border-color: var(--color-accent);
+    user-select: all;
+  }
+  .setup-code-copy {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    background: none;
+    border: 1px solid var(--color-line);
+    color: var(--color-muted);
+    padding: 0.3rem 0.55rem;
+    cursor: pointer;
+  }
+  .setup-code-copy:hover { border-color: var(--color-accent); color: var(--color-accent); }
+  .setup-code-note {
+    color: var(--color-muted);
+    margin: 0.4rem 0 0;
+  }
+  .setup-code-note.warn { color: var(--color-accent); }
 </style>
 </head>
 <body>
@@ -416,15 +484,40 @@
   <li><span>Connect your laptop or phone to that Wi-Fi network.</span></li>
   <li><span>Browse to <code>http://172.16.50.1/</code> — the on-device config page.</span></li>
   <li><span><strong>First visit only:</strong> the page forces you to set an admin password before
-      anything else works — there is no default or shared login. Choose one you'll remember; the
-      only way back in if you lose it is the factory-reset button below, which also wipes your
-      uplink/SoftAP config back to placeholders.</span></li>
+      anything else works — there is no default or shared login. It will also ask for a one-time
+      <strong>Setup Code</strong>, which proves you have physical access to the device (not just
+      Wi-Fi range) — see below for the easiest way to read it. Choose a password you'll remember;
+      the only way back in if you lose it is the factory-reset button further down, which also
+      wipes your uplink/SoftAP config back to placeholders.</span></li>
   <li><span>Use the config page's <strong>Scan for HaLow APs</strong> button to find the mesh Pi's
       access point, then click the result to fill in its SSID.</span></li>
   <li><span>Set the uplink security/passphrase (open/OWE/SAE only — see the
       <a href="https://github.com/d3mocide/OpenMANET-XIAO-Gateway/blob/main/design/PI_SIDE.md">Pi-side reference</a>
       for what the mesh Pi expects) and your own local Wi-Fi SSID/password, then Save and Reboot.</span></li>
 </ol>
+
+<div class="setup-code-panel">
+  <h3>Get your device's setup code</h3>
+  <p>
+    The first-use form above needs a one-time <strong>Setup Code</strong> before it will let you
+    set the admin password — this is deliberate: anyone in Wi-Fi range of the SoftAP could otherwise
+    claim the device first. The code is only ever available over a direct USB connection to the
+    device, proving you're physically holding it, not just nearby.
+  </p>
+  <p>
+    While the device is still plugged in over USB (the same cable used to flash it), click below to
+    read the code straight off its serial console — no terminal program or typed commands needed.
+  </p>
+  <button type="button" class="setup-code-btn" id="setupCodeBtn">Read Setup Code from Device</button>
+  <div class="setup-code-result" id="setupCodeResult" aria-live="polite"></div>
+  <p class="setup-code-note">
+    This talks to the device only over the USB cable already connected to your computer — never
+    over Wi-Fi or the network. If this browser can't use Web Serial, or the device isn't plugged in,
+    connect a serial terminal at 115200 baud instead and run
+    <code>gwcfg-show-setup-secret</code>, or watch for the "device setup code:" line the first time
+    the device boots unclaimed.
+  </p>
+</div>
 <p>
   The same firmware image can also run as a <strong>relay</strong> node (HaLow AP downlink + Wi-Fi
   uplink to the Pi, so other XIAO nodes associate to it instead of the Pi directly) — switch to it
@@ -592,6 +685,160 @@
   });
 
   initVersionTracker();
+})();
+
+/* Setup-code reader - runs the device's own `gwcfg-show-setup-secret`
+ * console command over a fresh Web Serial connection and shows the result,
+ * so an operator unfamiliar with a serial terminal doesn't have to be one to
+ * find the one-time code the web UI's first-use form asks for
+ * (main/web_ui.html's authSetupSecret field, main/auth.c/.h,
+ * main/provisioning.c's cmd_gwcfg_show_setup_secret()). This is not a new
+ * way to *get* the code - it's still read directly off the device's own USB
+ * serial connection, the same physical-presence proof a terminal program
+ * would give; it's just typed and parsed here instead of by hand. The code
+ * itself never leaves this machine, and this never touches the device's
+ * Wi-Fi/network side at all - a completely separate connection (Web Serial)
+ * from the SoftAP the "After flashing" steps above describe. */
+(function() {
+  const btn = document.getElementById('setupCodeBtn');
+  const result = document.getElementById('setupCodeResult');
+  if (!btn || !result) return;
+
+  if (!('serial' in navigator)) {
+    btn.disabled = true;
+    btn.textContent = 'Web Serial not supported in this browser';
+    result.innerHTML = '<p class="setup-code-note warn">Use Chrome or Edge on desktop, or read the ' +
+      'code with a serial terminal instead (115200 baud, <code>gwcfg-show-setup-secret</code>).</p>';
+    return;
+  }
+
+  function showMessage(text, warn) {
+    result.innerHTML = '<p class="setup-code-note' + (warn ? ' warn' : '') + '"></p>';
+    result.querySelector('p').textContent = text;
+  }
+
+  function showCode(code) {
+    const wrap = document.createElement('div');
+    wrap.className = 'setup-code-value';
+    const codeEl = document.createElement('code');
+    codeEl.textContent = code;
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'setup-code-copy';
+    copyBtn.textContent = 'Copy';
+    copyBtn.addEventListener('click', function() {
+      navigator.clipboard.writeText(code).then(function() {
+        copyBtn.textContent = 'Copied';
+        setTimeout(function() { copyBtn.textContent = 'Copy'; }, 1500);
+      }).catch(function() { /* clipboard permission denied - code is still selectable text */ });
+    });
+    wrap.appendChild(codeEl);
+    wrap.appendChild(copyBtn);
+    result.innerHTML = '';
+    result.appendChild(wrap);
+    const hint = document.createElement('p');
+    hint.className = 'setup-code-note';
+    hint.textContent = 'Paste this into the config page’s "Setup Code" field, alongside your new password.';
+    result.appendChild(hint);
+  }
+
+  // Reads and accumulates decoded text from the port for up to timeoutMs,
+  // returning early the moment one of the three known response shapes
+  // (cmd_gwcfg_show_setup_secret()'s own three printf() branches,
+  // main/provisioning.c) shows up in what's been read so far - the command
+  // itself is one printf() call, effectively instant, so this rarely runs
+  // anywhere near the full timeout in practice.
+  async function readResponse(reader, timeoutMs) {
+    let buf = '';
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const remaining = deadline - Date.now();
+      const { value, done } = await Promise.race([
+        reader.read(),
+        new Promise((resolve) => setTimeout(() => resolve({ value: undefined, done: false, timedOut: true }), remaining)),
+      ]);
+      if (done) break;
+      if (value) buf += value;
+      if (/device setup code:\s*[0-9a-fA-F]{32}/.test(buf) ||
+          /already claimed/.test(buf) ||
+          /onboarding is closed/.test(buf)) {
+        return buf;
+      }
+    }
+    return buf;
+  }
+
+  btn.addEventListener('click', async function() {
+    btn.disabled = true;
+    const originalText = btn.textContent;
+    btn.textContent = 'Connecting…';
+    showMessage('Connecting to the device over USB…', false);
+
+    let port = null;
+    try {
+      port = await navigator.serial.requestPort();
+      await port.open({ baudRate: 115200 });
+
+      const textDecoder = new TextDecoderStream();
+      const readableClosed = port.readable.pipeTo(textDecoder.writable);
+      const reader = textDecoder.readable.getReader();
+
+      const textEncoder = new TextEncoderStream();
+      const writableClosed = textEncoder.readable.pipeTo(port.writable);
+      const writer = textEncoder.writable.getWriter();
+
+      try {
+        btn.textContent = 'Reading…';
+        // A leading newline first, in case a previous session left a
+        // partial line pending - matches how a human would just press
+        // Enter once before typing a command at an unfamiliar prompt.
+        await writer.write('\r\n');
+        await new Promise((r) => setTimeout(r, 150));
+        await writer.write('gwcfg-show-setup-secret\r\n');
+
+        const text = await readResponse(reader, 3000);
+        const codeMatch = text.match(/device setup code:\s*([0-9a-fA-F]{32})/);
+        if (codeMatch) {
+          showCode(codeMatch[1]);
+        } else if (/already claimed/.test(text)) {
+          showMessage('This device already has an admin password set - there’s no setup code ' +
+            'left to show. If you don’t know the password, use the factory-reset button below ' +
+            '(BOOT held 5s) and start over.', true);
+        } else if (/onboarding is closed/.test(text)) {
+          showMessage('This device’s setup window has closed without being claimed. Run ' +
+            '“gwcfg-reopen-onboarding” from a serial terminal, or use the factory-reset ' +
+            'button below, then try again.', true);
+        } else {
+          showMessage('No response from the device. Make sure no other serial terminal or monitor ' +
+            'is connected to it right now (Web Serial only allows one connection at a time), then ' +
+            'try again.', true);
+        }
+      } finally {
+        // Chrome's own documented Web Serial teardown order (developer.chrome.com/articles/serial):
+        // cancel the reader (propagates back through pipeTo to unlock port.readable), close the
+        // writer (propagates through its own pipeTo to unlock port.writable), *then* port.close()
+        // - out of order, port.close() throws because one side is still locked by an active pipe.
+        await reader.cancel().catch(() => {});
+        await readableClosed.catch(() => {});
+        await writer.close().catch(() => {});
+        await writableClosed.catch(() => {});
+      }
+    } catch (e) {
+      if (e && e.name === 'NotFoundError') {
+        // User cancelled the port picker - not an error worth showing.
+        result.innerHTML = '';
+      } else {
+        showMessage('Couldn’t read from the device: ' + (e && e.message ? e.message : e) +
+          '. Make sure it’s plugged in and not already open in another tab or program.', true);
+      }
+    } finally {
+      if (port) {
+        try { await port.close(); } catch (e) { /* already closed */ }
+      }
+      btn.disabled = false;
+      btn.textContent = originalText;
+    }
+  });
 })();
 </script>
 
