@@ -11,29 +11,18 @@ you're picking the project back up.**
 - Companion docs: [`HARDWARE.md`](HARDWARE.md) (what to buy, how to build one, how to bring it up),
   [`PI_SIDE.md`](PI_SIDE.md) (the other end of the link)
 - Architecture diagram and repo layout: [`../README.md`](../README.md)
-- **Last updated:** 2026-09-11 (2026-09-10 review tracker: Stages A-D complete, Stage E mostly so -
-  every finding scoped to its concrete, demonstrable bug and verified on real hardware or (F16)
-  locally, see the "2026-09-10 review tracker" section below for the full per-finding story. F16
-  grew into three follow-up passes this session: CI hardening (every GitHub Action SHA-pinned, an
-  injection-prone ref interpolation fixed, deploy permissions scoped, build provenance recorded),
-  time-based pinning (`.github/dependabot.yml`, 14-day cooldown), and a host-side automated
-  regression suite (`main/net_validate.c` + `main/host_tests/`, wired into a new
-  `host-tests.yml` CI workflow) - the review's "no maintained regression suite" finding. A CI
-  self-inflicted parse failure from that pass (a literal empty `${{ }}` inside an explanatory
-  comment - GitHub's Actions parser evaluates `run:` block text including comments, before the
-  shell ever sees it) was caught and fixed the same day, `actionlint`-verified. Stage E's secure
-  boot/flash encryption (F14 production profile) is a deliberate no, not built - see that item's
-  own entry for the cost/benefit reasoning. Stage F's status-cache and async-scan items are both
-  done (`link_history.c` now caches both uplinks' RSSI from its existing periodic sample;
-  `uplink_halow_scan()` is now a thin blocking wrapper over a non-blocking start/poll/cache-read
-  primitive, so `web_ui.c`'s scan endpoint no longer holds the single-threaded httpd task hostage
-  for a scan's full duration), both hardware-verified. The host-side regression suite was extended
-  to `dns_forward.c`/`cot_relay.c`'s pure logic (`main/dns_parse.c`, `main/cot_validate.c`, 30 new
-  tests, both proven to catch their original bugs by deliberate reintroduction) and the F03
-  setup-code flow's docs/web-flasher gap was closed (`design/HARDWARE.md`, a new **Read Setup Code
-  from Device** button in `docs/index.html`) - both build-verified only, boards offline for the
-  night. The one still-open P0 is a power-delivery regression tracked under F06, seen on both bench
-  boards - a powered hub is the next planned test)
+- **Last updated:** 2026-09-11. Stages A-D complete, Stage E mostly so - every finding scoped to
+  its concrete, demonstrable bug and verified on real hardware or (F16) locally, see the "2026-09-10
+  review tracker" section below for the full per-finding story. Secure boot/flash encryption (F14
+  production profile) is a deliberate no - see that item's own entry for the cost/benefit reasoning.
+  Stage F: status-cache and async-scan are done and hardware-verified; the regression suite covers
+  `net_validate.c`, `dns_parse.c` and `cot_validate.c` (host-tests.yml CI); the AP-netif-adapter
+  question is answered (no supported path exists - a from-scratch DHCP server is the only route,
+  still not started). The setup-code claim flow (F03) is now documented in `HARDWARE.md` and the web
+  flasher. **Build-verified only, not yet hardware-confirmed**: the regression suite extension and
+  the web-flasher setup-code reader, from the night the boards went offline. The one still-open P0
+  is a power-delivery regression tracked under F06, seen on both bench boards - a powered hub is the
+  next planned test.
 
 Keep this file current: tick the checklist when a step passes, move an item out of "not built yet"
 when it lands, and add to "settled decisions" rather than re-arguing one. Historical detail
@@ -1013,7 +1002,62 @@ errors, zero warnings, binary size unchanged at 41% free. Not yet verified on ha
 - [ ] Profile before touching the 40 MHz SPI clock or NAPT table size
 - [ ] Pick and document an explicit Wi-Fi power-save policy, measured
 - [ ] Station-limit testing at 1/2/4 leaves before any "supports N clients" claim
-- [ ] Evaluate a supported AP-netif adapter before writing a DHCP server from scratch
+- [x] Evaluate a supported AP-netif adapter before writing a DHCP server from scratch -
+      **evaluated 2026-09-11, no code change: no supported path exists.** This is about the gap
+      recorded under "Settled decisions" above - a relay's HaLow AP downlink runs no DHCP server, so
+      every leaf needs a manually-assigned static IP - where a from-scratch DHCP server was already
+      the recorded "deliberately deferred" v2 fix. The question was whether a better-supported
+      alternative exists before committing to writing one. It doesn't, and the research pins down
+      exactly why, against real upstream source (v5.5.1), not assumption:
+
+      - ESP-IDF's own DHCP server is real public API, not something to reinvent:
+        `apps/dhcpserver/dhcpserver.h` (`components/lwip/include/apps/dhcpserver/dhcpserver.h`)
+        exposes `dhcps_new()`/`dhcps_start(dhcps_t*, struct netif*, ip4_addr_t)`/`dhcps_stop()`/
+        `dhcps_dns_setserver()`/`dhcps_set_new_lease_cb()` - a plain lwIP-app API with zero
+        `esp_netif_t` dependency. `esp_netif_dhcps_start()` (`esp_netif_lwip.c`) is confirmed to be
+        nothing more than a thin wrapper over this exact same call
+        (`esp_netif_dhcps_start_api()` pulls `struct netif *p_netif = esp_netif->lwip_netif;` and
+        calls `dhcps_start(esp_netif->dhcps, p_netif, lwip_ip)` - v5.5.1, same file the "no DHCP
+        server" finding already cited). Each `dhcps_t` owns its own `udp_pcb`, bound via
+        `udp_bind_netif()` to one specific netif (`dhcpserver.c`, `components/lwip/apps/dhcpserver/`)
+        - confirmed multiple independent DHCP servers can coexist on different interfaces of the
+        same device without colliding on port 67, same as this device's existing SoftAP DHCP server
+        already coexisting with everything else.
+      - So calling `dhcps_new()`/`dhcps_start()` directly, entirely independent of `esp_netif`'s own
+        automatic (flag-gated) wiring, would reuse Espressif's maintained lease/timer/parsing code
+        instead of reimplementing DHCP - genuinely the "supported AP-netif adapter" this bullet asks
+        to evaluate. **Blocked on one missing piece**: `dhcps_start()` needs the raw lwIP
+        `struct netif *`, and `esp_netif.h`'s public surface has no accessor for it -
+        `esp_netif_get_netif_impl_index()`/`_name()` are the only two "reach into the impl" getters
+        it exposes (the same wall the MIB2-counter idea hit, `main/cot_relay.h`'s
+        `cot_relay_counters_t` comment). The field exists (`esp_netif_t->lwip_netif`, confirmed
+        reading `esp_netif_lwip.c` itself) but only through the private, unshipped
+        `esp_netif_lwip_internal.h` struct layout - exactly the "fragile across ESP-IDF versions"
+        internals-reaching this project already declined for the MIB2 idea, for the same reason.
+      - The other route - get `mmhalow_init()` to create its netif with `ESP_NETIF_DHCP_SERVER` set
+        in the first place - is also closed. Confirmed against the real vendored source (still
+        `morsemicro/halow@2.11.2-esp32-2`, the latest published version per the component registry -
+        nothing newer to re-check): `mmhalow_init()` (`managed_components/morsemicro__halow/mmhalow.c`)
+        hardcodes `esp_netif_new(&(esp_netif_config_t)ESP_NETIF_DEFAULT_WIFI_STA())` with no
+        caller-supplied config, and `esp_netif.h` has no public setter for a netif's flags after
+        `esp_netif_new()` - only a getter (`esp_netif_get_flags()`). The component *does* use
+        ESP-IDF's normal netif-driver-adapter pattern internally
+        (`esp_netif_driver_ifconfig_t`/`esp_netif_attach()`, `mmhalow.c`'s `mmhalow_create_if_driver()`),
+        which is architecturally the "right" way to bring a third-party radio up under a
+        properly-configured `esp_netif_t` - but every piece of that (the driver struct, the transmit
+        callbacks, the attach call) is `static` to `mmhalow.c`, not part of `mmhalow.h`'s public
+        surface, so there's no way to reuse it with our own netif config short of patching the
+        vendored file - which regenerates from the component registry and is outside
+        `patch_vendored_halow.py`'s narrow, already-justified scope (that script fixes two specific
+        upstream bugs, not general restructuring).
+
+      **Conclusion**: the from-scratch DHCP server already recorded as the deferred fix is genuinely
+      the only supported path forward, not a corner cut for lack of looking. When it's built, it
+      should reuse this project's own already-proven pattern for "one `INADDR_ANY`-bound socket, many
+      possible arrival interfaces" - `recvmsg()` + `IP_PKTINFO`'s `ipi_ifindex` to confirm arrival
+      interface, matching `cot_relay.c`'s F09 fix and `dns_forward.c`'s own structure - rather than a
+      new design, since DHCPDISCOVER arrives as an L2 broadcast a unicast-bound socket won't see.
+      Still not started - this was scoped as research, not implementation.
 
 Regression suite T01–T12 and the acceptance targets in the review's §8 are the durable test list —
 add them as real tests alongside each stage's fixes, not as a follow-up pass.
