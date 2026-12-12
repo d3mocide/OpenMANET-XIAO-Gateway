@@ -51,6 +51,18 @@
 
   header { margin-bottom: 2rem; }
 
+  .page-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.25rem;
+    border-bottom: 1px solid var(--color-line);
+    padding-bottom: 0.75rem;
+    margin-bottom: 1.25rem;
+  }
+
+  .page-nav a { font-weight: 600; }
+  section[id] { scroll-margin-top: 1rem; }
+
   .eyebrow {
     display: flex;
     align-items: center;
@@ -412,6 +424,12 @@
   no software to install.
 </p>
 
+<nav class="page-nav" aria-label="On this page">
+  <a href="#flash">Flash firmware</a>
+  <a href="#luci">Install the LuCI extension</a>
+  <a href="#troubleshoot">Troubleshoot</a>
+</nav>
+
 <div class="panel">
   <span class="corner" aria-hidden="true"></span>
   This flashes firmware with <strong>placeholder configuration</strong> (open HaLow uplink, default
@@ -420,7 +438,7 @@
   typed into this page.
 </div>
 
-<div class="version-section">
+<div class="version-section" id="flash">
   <div class="version-header">
     <label for="versionSelect" class="version-label">Firmware Build / Version</label>
     <span id="versionStatusBadge" class="badge badge-latest">Latest Build</span>
@@ -482,7 +500,7 @@
       firmware's
       <a href="https://github.com/d3mocide/OpenMANET-XIAO-Gateway/blob/main/main/provisioning.c">defaults</a>).</span></li>
   <li><span>Connect your laptop or phone to that Wi-Fi network.</span></li>
-  <li><span>Browse to <code>http://172.16.50.1/</code> — the on-device config page.</span></li>
+  <li><span>Browse to <code>https://172.16.50.1/</code> to open the on-device setup page. The gateway uses a self-signed certificate. Compare its certificate fingerprint with the output of <code>gwcfg-show-cert</code> over USB before trusting it.</span></li>
   <li><span><strong>First visit only:</strong> the page forces you to set an admin password before
       anything else works — there is no default or shared login. It will also ask for a one-time
       <strong>Setup Code</strong>, which proves you have physical access to the device (not just
@@ -514,8 +532,7 @@
     This talks to the device only over the USB cable already connected to your computer — never
     over Wi-Fi or the network. If this browser can't use Web Serial, or the device isn't plugged in,
     connect a serial terminal at 115200 baud instead and run
-    <code>gwcfg-show-setup-secret</code>, or watch for the "device setup code:" line the first time
-    the device boots unclaimed.
+    <code>gwcfg-show-setup-secret</code> while onboarding is open.
   </p>
 </div>
 <p>
@@ -525,7 +542,23 @@
   default out of the box is the client role described above.
 </p>
 
-<h2>Reading the on-board LED</h2>
+<section id="luci" aria-labelledby="luci-heading">
+  <h2 id="luci-heading">Install the OpenMANET LuCI extension</h2>
+  <p>Use the companion package on a Raspberry Pi 4 or CM4 running OpenMANET 1.8.1 with the WM6108 SPI radio. The package adds a Home card and <strong>Services → XIAO Gateways</strong>.</p>
+  <p><a href="https://github.com/d3mocide/OpenMANET-XIAO-Gateway/releases/tag/v0.1.0-alpha">Get the LuCI package and checksums</a> from the alpha release.</p>
+  <ol class="steps">
+    <li><span>In the Pi’s LuCI, open <strong>System → Software → Upload Package</strong> and install the <code>luci-app-xiao-gateway</code> <code>aarch64_cortex-a72</code> package. Use a wired connection while configuring wireless.</span></li>
+    <li><span>Open <strong>Services → XIAO Gateways</strong> over HTTPS. Reuse the Pi’s HaLow access point. If your MeshGate is running a mesh interface only, use <strong>Add and apply</strong> to create a leaf access point.</span></li>
+    <li><span>Configure the XIAO with the Pi’s HaLow SSID and passphrase, then reboot it. For an unclaimed XIAO you want to pair from the OLED, use the <a href="https://github.com/d3mocide/OpenMANET-XIAO-Gateway/blob/v0.1.0-alpha/design/PI_SIDE.md#2-configure-the-xiao">USB provisioning steps</a> to join HaLow before setting an admin password.</span></li>
+    <li><span>When LuCI shows the XIAO’s lease, choose <strong>Pair from the OLED</strong>. Briefly press BOOT on the XIAO, enter the eight groups shown on its display, and choose a new XIAO admin password. Use <strong>Enroll an already claimed XIAO</strong> if you already set its password.</span></li>
+    <li><span>Join the Pi’s client LAN and open the node’s lease address over HTTPS to sign in. LuCI also lists enrolled nodes under <strong>Services → XIAO Gateways</strong>.</span></li>
+  </ol>
+  <p><strong>Keep internet on a second Ethernet connection.</strong> Set the Pi-facing adapter to DHCP and disable its default route and automatic DNS. Leave those enabled on the adapter connected to your home router. Check that the Pi-facing adapter received a lease in the Pi’s client subnet.</p>
+  <p><a href="https://github.com/d3mocide/OpenMANET-XIAO-Gateway/tree/v0.1.0-alpha/packages/luci-app-xiao-gateway">LuCI package source and integration guide</a></p>
+</section>
+
+<section id="troubleshoot" aria-labelledby="troubleshoot-heading">
+<h2 id="troubleshoot-heading">Reading the on-board LED</h2>
 <p>
   The XIAO's user LED reports how far the node got, with no cable and no phone attached. Full
   bring-up procedure is in the
@@ -543,6 +576,7 @@
   running to restore the default settings — the LED starts blinking fast after about 1.5 seconds to
   confirm, and releasing before 5 seconds cancels.
 </p>
+</section>
 
 <h2>Regulatory / country code</h2>
 <p>
@@ -559,7 +593,7 @@
   nothing rather than as an error.
 </p>
 
-<footer>Firmware built automatically from the repository's <code>main</code> branch.</footer>
+<footer>Choose a tagged firmware release or a development build in the version picker.</footer>
 
 <script>
 'use strict';

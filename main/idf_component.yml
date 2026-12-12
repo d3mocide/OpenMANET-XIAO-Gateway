@@ -10,4 +10,4 @@ dependencies:
   # version confirmed against the real ESP Component Registry via a live
   # dependency solve (component resolves; the failure above was purely the
   # idf-version constraint, not an unknown/misnamed component).
-  morsemicro/halow: "^2.11.2-esp32-2"
+  morsemicro/halow: "2.11.2-esp32-2"

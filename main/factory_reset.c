@@ -8,6 +8,7 @@
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "node_display.h"
 #include "provisioning.h"
 #include "status_led.h"
 #include "task_stats.h"
@@ -24,6 +25,7 @@ static const char *TAG = "factory_reset";
 /* The LED switches to its attention pattern this far into the hold, so the
  * operator knows the node saw the press and can let go to abort. */
 #define HOLD_ACK_MS 1500
+#define PAIR_TAP_MIN_MS 200
 
 static gw_config_t *s_cfg = NULL;
 
@@ -82,6 +84,9 @@ static void factory_reset_task(void *arg)
                 acked = false;
             }
         } else {
+            if (held_ms >= PAIR_TAP_MIN_MS && held_ms < HOLD_ACK_MS) {
+                node_display_request_pairing();
+            }
             if (acked) {
                 ESP_LOGI(TAG, "factory reset cancelled");
                 status_led_set_attention(false);

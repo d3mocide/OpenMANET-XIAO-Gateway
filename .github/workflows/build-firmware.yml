@@ -38,7 +38,7 @@ jobs:
       # versions ... in build artifacts" (design/PROJECT_REVIEW_2026-09-10.md).
       # Hardcoded second (or third, or fourth) copies of these strings would
       # drift silently the next time one got updated and the others didn't.
-      IDF_VERSION: v5.5.1
+      IDF_VERSION: v5.5.6
       TARGET: esp32s3
     steps:
       - name: Checkout

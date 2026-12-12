@@ -13,46 +13,29 @@ node.
 > `mmregdb` regions can't work on this hardware and why they fail silently.
 
 ```
-client (phone/tablet/ATAK) → Wi-Fi → XIAO SoftAP → IP fwd/NAT → HaLow STA → HaLow AP → Pi → mesh
+client (phone/tablet/ATAK) → Wi-Fi → XIAO SoftAP → IP fwd/NAT → HaLow STA → HaLow AP → Pi LAN
 ```
 
 ## Architecture
 
-```
- [Phone / Tablet / ATAK device]              [Phone / Tablet / ATAK device]
-        │ 2.4 GHz Wi-Fi (XIAO SoftAP)                │ 2.4 GHz Wi-Fi (Pi onboard AP)
-        │ DHCP from XIAO, 172.16.50.0/24             │ DHCP from openmanetd, mesh subnet
-        ▼                                             ▼
- ┌─────────────────────────────┐            ┌───────────────────────────────┐
- │        XIAO ESP32-S3         │            │              Pi                │
- │ ┌─────────┐   ┌────────────┐ │            │ ┌────────────┐  ┌────────────┐ │
- │ │ SoftAP   │IP │ HaLow STA  │ │            │ │ onboard AP │  │ HaLow radio │ │
- │ │ (esp_wifi)◄─►│(morsemicro/│ │            │ │ (bridged   │  │ (hostapd_s1g│ │
- │ │ netif    │fwd│ halow,     │ │            │ │  into bat0)│  │  AP mode)   │ │
- │ └─────────┘   │ WM6108)    │ │            │ └────────────┘  │             │ │
- │                └─────┬──────┘ │            │                 └──────┬──────┘ │
- └──────────────────────┼────────┘            └────────────────────────┼────────┘
-                         │  HaLow (sub-GHz), STA → AP association,      │
-                         │  DHCP lease from openmanetd's pool           │
-                         └───────────────────────────────────────────┬─┘
-                                                                      ▼
-                                bat0 (802.11s mesh + batman-adv, flat L2 —
-                                    if/when more than one Pi is deployed)
-                                                                      │
-                                              [ openmanetd: DHCP, CoT/gpsd, gateway ]
+```text
+Phone or tablet ── 2.4 GHz Wi-Fi ── XIAO SoftAP
+                                        │ NAT and CoT relay
+                                    XIAO HaLow STA
+                                        │ HaLow
+                                    Pi HaLow AP ── Pi LAN / wired clients
 ```
 
-Traffic flows both directions: a client behind the XIAO's SoftAP can reach a client behind the Pi's
-onboard AP and vice versa. The two ends are asymmetric, though — the Pi's clients sit directly on
-the flat mesh subnet (bridged into `bat0`), while the XIAO's sit behind **NAT**, because the XIAO
-can't L2-bridge two dissimilar radios the way batman-adv bridges Pi nodes. That's why **CoT
-multicast gets an explicit relay** rather than coming for free, and why nothing on the mesh can
-originate a connection *to* a specific phone behind a XIAO. Full reasoning in
-[`design/ROADMAP.md`](design/ROADMAP.md) → "Settled decisions".
+The XIAO serves DHCP on its SoftAP subnet and receives its HaLow uplink lease from the Pi.
+Phones behind the XIAO can initiate connections to Pi-side hosts through NAT. CoT multicast uses
+the XIAO's explicit relay. On the tested MeshGate, the Pi ran a HaLow AP alongside its mesh
+interface and forwarded client traffic to the Internet. Traffic through a second mesh peer
+remains unverified. [MeshGate bench result](design/PI_SIDE.md#meshgate-with-a-leaf-facing-ap)
 
 ## Documentation
 
-Three documents, deliberately:
+**Connecting to OpenMANET?** Follow the [XIAO leaf setup guide](design/PI_SIDE.md#set-up-a-xiao-leaf-with-openmanet)
+for a fresh Pi image or an already configured MeshGate.
 
 | Doc | For |
 |---|---|
@@ -64,11 +47,10 @@ Three documents, deliberately:
 
 ## Flashing (no toolchain needed)
 
-`docs/` is a browser-based flasher ([ESP Web Tools](https://esphome.github.io/esp-web-tools/),
-Web Serial - Chrome/Edge only) that flashes firmware built automatically by
-[`.github/workflows/build-firmware.yml`](.github/workflows/build-firmware.yml) on every push to
-`main`. It only flashes firmware with placeholder config; see "Configuring a node" below for
-setting real values afterward - nothing is typed into the flasher page itself.
+Open the [XIAO Gateway Web Flasher](https://d3frag.net/OpenMANET-XIAO-Gateway/) in desktop Chrome
+or Edge to choose a firmware release or development build. The same page walks through installing
+the optional LuCI extension and pairing a leaf. Set Wi-Fi credentials on the node after flashing.
+See the [alpha release notes](RELEASE_NOTES.md) for the tested hardware and topology.
 
 The workflow builds one binary, **US / 902-928 MHz**, with `CONFIG_HALOW_COUNTRY_CODE="US"` baked in
 from `sdkconfig.defaults` (a build-time value the device can't be told at runtime). There is no
@@ -89,24 +71,19 @@ something a push can turn on by itself.
 
 ## Status
 
-`idf.py build` passes end-to-end against ESP-IDF v5.5.1 and the real `morsemicro/halow`
-component (verified in CI-less form by actually running the build, not just reading code -
-see `design/ROADMAP.md` for current status).
-**Not yet done, and real-hardware-only from here:**
+The release build uses ESP-IDF v5.5.6 and Morse Micro's HaLow component `2.11.2-esp32-2`.
 
-- **Pi-side HaLow AP config** (SSID/security mode) is unconfirmed — see
-  `design/PI_SIDE.md`. Nothing is hardcoded; it's all provisioned via NVS with placeholder
-  defaults (see `gwcfg-*` console commands below). `gwcfg-scan` (or the web UI's scan button) will
-  tell you what the Pi is actually advertising.
-- **`CONFIG_HALOW_COUNTRY_CODE`** is fixed at `"US"` - the only domain this module's 902-928 MHz
-  front end and its BCF support - so the Pi's HaLow radio has to be on US too. It's a build-time
-  Kconfig value, not something `gwcfg-*` can set at runtime.
-- **First hardware bring-up is under way, but only XIAO-to-XIAO so far - no Pi has been tested
-  yet.** SoftAP/DHCP and the HaLow radio itself are confirmed on a real XIAO ESP32-S3 + WM6108
-  (`design/ROADMAP.md` checklist steps 1 and 4), and a relay+leaf pair (two XIAOs, no Pi) has
-  passed association, NAT, DNS forwarding and CoT relay traffic end to end. Association/DHCP/NAT
-  against a real Pi is still unverified (`design/HARDWARE.md` Part 2 walks through proving each
-  one) - see `design/ROADMAP.md` for exactly what's confirmed and what isn't.
+- **Direct XIAO-to-Pi HaLow is verified with stock OpenMANET 1.8.1.** The fresh
+  `rpi4-mm6108-spi` image on a CM4 with the Seeed WM1302 HAT and Wio-WM6108 starts a US
+  HaLow AP with SAE before running the setup wizard. The XIAO joins as a station and uses
+  DHCP. A client on the XIAO's SoftAP reached the Pi by ping, HTTP and DNS, and recovered
+  after a Pi radio restart. This topology uses the published OpenMANET image and requires
+  no downstream Pi build. Leave the wizard untouched for this test, since it configures
+  HaLow for mesh. See [Pi setup and bench results](design/PI_SIDE.md#cm4-bench-result).
+- **Standalone XIAO relay + leaf is also bench-tested.** The relay uses regular Wi-Fi
+  upstream and serves the leaf over HaLow. See [Node roles](#node-roles-client-and-relay).
+- **Remaining hardware checks** include live ATAK delivery, full cold boot, and multiple
+  leaves on the Pi. The XIAO's FGH100M-H radio build is US-only.
 - **Web UI authentication is built and confirmed on hardware; OTA delivery is not.** The config
   page forces a password on first use (no default/shared login) - see `design/ROADMAP.md` "Not
   built yet" item 1. OTA was blocked on auth landing first and is next.
@@ -162,8 +139,11 @@ stable `xxxx` out of the box - scan for Wi-Fi networks to find it, or read it of
 ways to change either default, both writing to the same config - use whichever's convenient:
 
 **Web UI** (no cable needed): connect to the device's own Wi-Fi (`xiao-gateway-xxxx` /
-`openmanet` by default), then browse to `http://172.16.50.1/`. Passwords are never shown back to
-you - leave a password field blank to keep its current value.
+`openmanet` by default), then browse to `https://172.16.50.1/`. The gateway uses a
+self-signed certificate. Compare the browser's certificate fingerprint with `gwcfg-show-cert`
+over USB serial before trusting it. If your browser cannot accept the certificate, USB serial
+can configure the same settings. Passwords are never shown back to you. Leave a password
+field blank to keep its current value.
 
 **Serial console** (`idf.py monitor`, or any terminal at the same USB-Serial-JTAG port):
 
@@ -181,6 +161,17 @@ Kconfig value, not something set here or in the web UI.)
 
 Reboot after saving (either transport) for uplink/SoftAP changes to take effect.
 
+### Manage an enrolled node over OpenMANET
+
+While setting up a node, claim it and set its admin password. Then enable **Allow
+management from this node's uplink** under **Wireless → Node Role**, save, and reboot.
+From the Pi's client LAN, use the node's HaLow lease address with HTTPS and sign in
+with the node's admin password. The Pi's DHCP lease list identifies the current
+address. The node's own Wi-Fi still provides local access. Uplink management uses
+the same self-signed certificate as the local page. See the [phone and field
+management roadmap](design/ROADMAP.md#4-captive-portal-and-mdns) for the remaining
+enrollment, discovery, and certificate work.
+
 ### Node roles: client and relay
 
 One firmware image, one config field (`gwcfg-set-role client|relay`, or the web UI's Node → Role) -
@@ -189,18 +180,15 @@ never a separate build. Every image carries both roles' code; `role` just picks 
 
 - **client** (the default for every factory-fresh or factory-reset node, and everything described
   above) - local SoftAP for phones/ATAK devices, HaLow STA uplink to a Pi's (or a relay's) HaLow AP.
-- **relay** - for when the Pi itself can't run a HaLow AP at all (see `design/PI_SIDE.md` item 0).
-  A relay joins some Wi-Fi AP directly as an ordinary client - a Pi's local AP, or literally any
-  other Wi-Fi network, `main/uplink_wifi.c` has nothing Pi-specific in it - and offers its own HaLow
-  radio as an AP that other, unmodified client-role XIAOs associate to instead of a Pi. A
-  field-deployed leaf still gets HaLow's actual range to reach the relay; only the relay's own
-  uplink hop rides short-range Wi-Fi. Two XIAOs and no Pi at all is a legitimate deployment on its
-  own - a HaLow Wi-Fi extender, not only an OpenMANET compatibility shim. See `design/ROADMAP.md`
-  item 8 for the full design and its current status: **bench-confirmed on real hardware** - a relay
-  and leaf pair associate, NAT and the CoT relay come up behind the HaLow AP downlink, and CoT
-  passes with 0% loss over a 2000-packet burst - but not yet against a real Pi, and Morse Micro's
-  own HaLow AP-mode API this relies on is still marked alpha. Bring-up runbook (tiered, cheapest
-  first, no Pi needed for the first two tiers): `design/HARDWARE.md` Part 3.
+- **relay** - joins an ordinary Wi-Fi AP as a station and runs a HaLow AP for client-role
+  XIAOs. The ordinary Wi-Fi AP can be on the Pi or on a separate network. A two-XIAO setup
+  with an ordinary Wi-Fi uplink has passed association, NAT and multicast on the bench.
+  See the [relay bring-up procedure](design/HARDWARE.md#tier-0--does-the-halow-ap-come-up-at-all).
+
+An **all-HaLow chain** (Pi → intermediate XIAO → leaf XIAO) is not implemented in this firmware.
+It would require the intermediate XIAO to join the Pi as a HaLow STA and serve the next leaf
+as a HaLow AP on the same radio. The current ESP32 integration has one HaLow network
+interface per node. See the [all-HaLow relay investigation](design/ROADMAP.md#all-halow-relay).
 
 #### Setting up a relay + leaf pair
 
@@ -210,7 +198,7 @@ the relay-only fields before switching `role` - and you should, because once a n
 its local SoftAP goes away and it stops being a network anything can just join.
 
 On the node that will become the relay, while still connected to its default SoftAP
-(`xiao-gateway-xxxx` / `openmanet`) at `http://172.16.50.1/`:
+(`xiao-gateway-xxxx` / `openmanet`) at `https://172.16.50.1/`:
 
 1. Fill in the Wi-Fi uplink section (SSID/password of whatever AP it'll join) and the HaLow AP
    section (SSID/security/passphrase/op-class/channel). Get legal (op-class, channel) values for
@@ -332,7 +320,7 @@ main/
 ├── link_history.c       30s-sampled RSSI history ring for the web UI's uplink sparkline
 ├── heap_guard.c         PSRAM + combined-heap monitor; sheds CoT then pauses SoftAP DHCP under pressure
 ├── auth.c               challenge-response web UI login: sessions, lockout, first-use password set
-├── web_ui.c             on-device HTTP config UI, SoftAP clients only (same NVS config as gwcfg-*)
+├── web_ui.c             on-device HTTPS config UI (same NVS config as gwcfg-*)
 ├── web_ui.html          embedded into the firmware image, not a separate filesystem
 └── minify_web_ui.py     build step: strips comments/indentation from the *embedded copy* of
                         web_ui.html and gzips it (52,818 -> 10,668 bytes), leaving

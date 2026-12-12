@@ -48,6 +48,7 @@ static const struct {
     { "halow_reconnect", GW_STACK_HALOW_RECONNECT },
     { "radio_control",  GW_STACK_RADIO_CONTROL },
     { "factory_reset",   GW_STACK_FACTORY_RESET },
+    { "node_display",    GW_STACK_NODE_DISPLAY },
     { "httpd",           GW_STACK_WEB_UI },
     { "evtloop",         HALOW_EVTLOOP_STACK },
     { "tls_id_gen",      GW_STACK_TLS_IDENTITY_GEN },

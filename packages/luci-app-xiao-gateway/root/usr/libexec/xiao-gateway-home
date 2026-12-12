@@ -1,0 +1,19 @@
+#!/bin/sh
+
+root=${IPKG_INSTROOT:-}
+template="$root/usr/share/ucode/luci/template/home.ut"
+marker='xiao-gateway-home-hook'
+[ -f "$template" ] || exit 0
+
+case "$1" in
+	install)
+		grep -Fq "ui.instantiateView('home/index')" "$template" || exit 0
+		grep -Fq "$marker" "$template" && exit 0
+		sed -i "/^{% include('footer') %}$/i <script id=\"$marker\">L.require('tools.xiao-gateway.home').then(function(widget) { widget.mount(); }).catch(function() {});</script>" "$template"
+		;;
+	remove)
+		grep -Fq "$marker" "$template" || exit 0
+		sed -i "/^<script id=\"$marker\">/d" "$template"
+		;;
+	*) exit 2 ;;
+esac

@@ -1,0 +1,20 @@
+{
+  "luci-app-xiao-gateway": {
+    "description": "Manage the XIAO leaf access point and view connected stations",
+    "read": {
+      "ubus": {
+        "network.wireless": ["status"],
+        "iwinfo": ["assoclist"],
+        "luci-rpc": ["getDHCPLeases"],
+        "xiao-gateway": ["nodes"]
+      },
+      "uci": ["wireless", "network", "dhcp"]
+    },
+    "write": {
+      "ubus": {
+        "xiao-gateway": ["enroll", "pair", "rename"]
+      },
+      "uci": ["wireless"]
+    }
+  }
+}

@@ -6,13 +6,16 @@
 #include "provisioning.h"
 
 #include "auth.h"
+#include "node_display.h"
 #include "cot_relay.h"
 #include "downlink_halow_ap.h"
 #include "esp_app_desc.h"
 #include "esp_console.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -947,6 +950,26 @@ static int cmd_gwcfg_status(int argc, char **argv)
      * separately from the line above once CONFIG_SPIRAM_USE_MALLOC=y makes
      * that figure a combined internal+PSRAM number. */
     printf("free heap (internal): %u bytes\n", (unsigned)esp_get_free_internal_heap_size());
+    const uint32_t internal = MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL;
+    const uint32_t psram = MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM;
+    printf("min heap (internal): %u bytes\n", (unsigned)heap_caps_get_minimum_free_size(internal));
+    printf("largest block (internal): %u bytes\n", (unsigned)heap_caps_get_largest_free_block(internal));
+    printf("free heap (psram): %u bytes\n", (unsigned)heap_caps_get_free_size(psram));
+    printf("largest block (psram): %u bytes\n", (unsigned)heap_caps_get_largest_free_block(psram));
+    printf("uptime seconds: %" PRId64 "\n", esp_timer_get_time() / 1000000);
+    printf("OLED          : %s\n", node_display_state());
+    return 0;
+}
+
+static int cmd_gwcfg_display_wake(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    if (!node_display_wake()) {
+        printf("OLED unavailable\n");
+        return 1;
+    }
+    printf("OLED wake requested\n");
     return 0;
 }
 
@@ -1305,6 +1328,7 @@ static int cmd_gwcfg_reopen_onboarding(int argc, char **argv)
     }
     char secret[AUTH_SETUP_SECRET_HEX_LEN + 1];
     auth_get_setup_secret_hex(secret, sizeof(secret));
+    node_display_onboarding_reopened();
     printf("onboarding reopened - new setup code: %s\n", secret);
     return 0;
 }
@@ -1331,6 +1355,7 @@ esp_err_t provisioning_register_console_commands(gw_config_t *cfg)
         { .command = "gwcfg-show-setup-secret", .help = "Show the setup code needed to claim first admin ownership of this device", .hint = NULL, .func = &cmd_gwcfg_show_setup_secret },
         { .command = "gwcfg-reopen-onboarding", .help = "Reopen the first-ownership claim window with a fresh setup code (no reboot) - for a timed-out window", .hint = NULL, .func = &cmd_gwcfg_reopen_onboarding },
         { .command = "gwcfg-status", .help = "Show live uplink/relay state, RSSI and IPs", .hint = NULL, .func = &cmd_gwcfg_status },
+        { .command = "gwcfg-display-wake", .help = "Wake the OLED status screen", .hint = NULL, .func = &cmd_gwcfg_display_wake },
         { .command = "gwcfg-cot-test", .help = "Bench test: inject <count> CoT datagrams <interval_ms> apart; read loss off the other node's counters", .hint = NULL, .func = &cmd_gwcfg_cot_test },
         { .command = "gwcfg-scan", .help = "Scan for HaLow APs on this build's channel list", .hint = NULL, .func = &cmd_gwcfg_scan },
         { .command = "gwcfg-list-halow-channels", .help = "List legal (op_class, s1g_chan_num) pairs for gwcfg-set-halow-ap", .hint = NULL, .func = &cmd_gwcfg_list_halow_channels },

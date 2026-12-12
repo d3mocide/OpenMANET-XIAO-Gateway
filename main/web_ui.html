@@ -819,11 +819,9 @@
         <input type="checkbox" id="allow_uplink_management"> Allow management from this node's uplink
       </label>
       <p class="hint">
-        Off by default: this config UI is only reachable from clients connected directly to this
-        node (its 2.4GHz SoftAP, or a relay's HaLow AP). Turning this on also allows it from
-        whatever network this node's own uplink joins - useful once a relay has left its own
-        SoftAP behind and is only reachable that way, but only enable it for an uplink network you
-        trust: there is still no login on this page itself.
+        Enable this to manage an enrolled node from its uplink subnet, such as the
+        OpenMANET client LAN. Use the node's uplink IP address and sign in with its
+        admin password. The node's local management network remains available.
       </p>
     </div>
 

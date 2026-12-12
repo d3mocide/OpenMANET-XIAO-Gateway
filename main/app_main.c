@@ -20,6 +20,7 @@
 #include "downlink_halow_ap.h"
 #include "downlink_softap.h"
 #include "factory_reset.h"
+#include "node_display.h"
 #include "gw_config.h"
 #include "heap_guard.h"
 #include "ip_forward_nat.h"
@@ -214,6 +215,16 @@ static void bring_up_datapath(esp_netif_t *downlink_netif, esp_netif_t *uplink_n
     if (downlink_netif != NULL && !wait_for_downlink_up(downlink_netif)) {
         ESP_LOGW(TAG, "downlink netif not up after %dms - datapath is incomplete, will retry",
                  DOWNLINK_UP_TIMEOUT_MS);
+        return;
+    }
+
+    /* The retry timer can fire before the first association or DHCP lease.
+     * lwIP can report successful setup at that point, leaving the CoT
+     * membership and downlink DHCP options initialized before the uplink
+     * has an address. Wait for the same readiness signal used by the
+     * event callback, including when the downlink wait crossed a disconnect. */
+    bool uplink_ready = is_relay ? uplink_wifi_is_connected() : uplink_halow_is_connected();
+    if (!uplink_ready) {
         return;
     }
 
@@ -710,6 +721,7 @@ void app_main(void)
     /* The config-recovery escape hatch. Started early and independently of
      * everything below so it still works when the SoftAP/HaLow AP or the
      * radio doesn't - which is exactly when it's needed. */
+    node_display_start(&s_cfg);
     err = factory_reset_start(&s_cfg);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "factory reset watcher failed to start: %s", esp_err_to_name(err));

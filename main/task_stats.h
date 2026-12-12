@@ -23,6 +23,7 @@ extern "C" {
 #define GW_STACK_WIFI_RECONNECT  4096
 #define GW_STACK_HALOW_RECONNECT 4096
 #define GW_STACK_FACTORY_RESET   4096
+#define GW_STACK_NODE_DISPLAY    3584
 /* Runs every non-TX mmwlan_ and mmhalow_ driver call in the firmware
  * (review finding F06, design/PROJECT_REVIEW_2026-09-10.md - see
  * main/radio_control.c).

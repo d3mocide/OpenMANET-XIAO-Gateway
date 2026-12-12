@@ -4,11 +4,12 @@
 
 #include "log_buffer.h"
 
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
-/* 6KB of the ~300KB free heap. Enough for a few hundred lines, which covers
+/* Enough for a few hundred lines, which covers
  * boot plus a couple of reconnect cycles - the window that actually explains a
  * bring-up failure. */
 #define LOG_RING_SIZE 6144
@@ -17,7 +18,7 @@
  * (they still reach the console in full). */
 #define LOG_LINE_MAX 256
 
-static char s_ring[LOG_RING_SIZE];
+static char *s_ring;
 static size_t s_head = 0;  /* next write position */
 /* Valid byte count, capped at LOG_RING_SIZE once the ring is full. Not a
  * "did we ever wrap" bool: appends land at s_head in LOG_LINE_MAX-sized
@@ -108,8 +109,16 @@ esp_err_t log_buffer_init(void)
     if (s_lock != NULL) {
         return ESP_ERR_INVALID_STATE;
     }
+    s_ring = heap_caps_malloc_prefer(LOG_RING_SIZE, 2,
+                                    MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM,
+                                    MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    if (s_ring == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
     s_lock = xSemaphoreCreateMutex();
     if (s_lock == NULL) {
+        heap_caps_free(s_ring);
+        s_ring = NULL;
         return ESP_ERR_NO_MEM;
     }
 

@@ -123,7 +123,11 @@ typedef enum {
  * password change never logs the caller out; also closes the onboarding
  * window for good (real ownership is established now, not just claimable). */
 auth_set_password_result_t auth_commit_password(const char *stored_key_hex, const char *setup_secret_hex,
-                                                  char *token_hex_out);
+                                                 bool paired_uplink, char *token_hex_out);
+
+/* Proves possession of the setup secret for this exact TLS certificate
+ * during a physical pairing window. The caller enforces that window. */
+bool auth_get_pairing_proof(char out[65]);
 
 /* True if a physically-present operator can still claim this device -
  * password not yet set and the onboarding window (gw_auth_config_t's own

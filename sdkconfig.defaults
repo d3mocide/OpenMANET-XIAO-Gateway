@@ -5,6 +5,9 @@
 # uplink netif and the local SoftAP netif (DESIGN.md §4.2/§4.3). ---
 CONFIG_LWIP_IP_FORWARD=y
 CONFIG_LWIP_IPV4_NAPT=y
+# OpenMANET can bridge the 1500-byte HaLow radio to a 1460-byte client LAN.
+# Leave room for IPv6 and TCP headers so responses fit across that bridge.
+CONFIG_LWIP_TCP_MSS=1400
 
 # (No CONFIG_LWIP_IGMP option exists in this IDF version - it's hardcoded on
 # unconditionally in lwipopts.h, confirmed by a real build; nothing to set.)

@@ -192,6 +192,23 @@ UART device and an I²C bus at the same time.
 7-pin rows, CN3 (D0–D6) and CN4 (D7, D8, D9, D10, 3V3, GND, 5V), so the free pads and power are
 reachable from the top of the stack.
 
+### OLED status and pairing display
+
+The bench-tested SSD1306-compatible 128×64 I²C module responds at `0x3C`.
+Wire its SDA to **D6/GPIO43**, SCL to **D7/GPIO44**, VCC to **3V3**, and
+GND to **GND**. The OLED shows the node name, link, IP and signal. On an
+unclaimed node, press and release BOOT for about half a second to show the
+pairing code for LuCI. A five-second BOOT hold still requests factory reset.
+The OLED blanks after 60 seconds to protect it from displaying a static
+image. Briefly press and release BOOT to wake it. An open pairing window
+keeps the screen visible. The USB console command `gwcfg-display-wake`
+does the same wake without opening pairing.
+
+On a breadboard where the XIAO and WM6108 are separate, wire the HAT's **5V**
+pin to the XIAO's USB **5V/VBUS** as well as wiring 3V3 and a shared ground.
+The live bench radio answered over SPI on 3V3, but joined HaLow only after
+the 5V jumper was connected.
+
 ### The two DNP pads, and why not to count on them
 
 D1 (GPIO 2) and D4 (GPIO 5) are electrically unconnected on rev V3.0 — see the DNP table above —
@@ -487,13 +504,14 @@ fine and the node is resetting — see `CONFIG_HALOW_PS_MODE` in Part 1 and the 
 
 ## Step 0 — Confirm the Pi side first
 
-Five minutes on the Pi, before touching the XIAO. Everything downstream assumes these answers; the
-full list and the commands are in [`PI_SIDE.md`](PI_SIDE.md). Write down:
+The published OpenMANET 1.8.1 CM4 SPI image provides a US HaLow AP with SAE and LAN DHCP
+before running its setup wizard. See the [bench result](PI_SIDE.md#cm4-bench-result) for
+the tested hardware and [Pi setup procedure](PI_SIDE.md#first-direct-link-bench-test) for
+verification. For any Pi you are bringing up, write down:
 
 1. **SSID** of the Pi's HaLow AP.
 2. **Security mode** — `open` / `owe` / `sae` only.
-3. **Country / regulatory domain** — decides which firmware image you flash, and cannot be changed
-   afterwards without reflashing.
+3. **Country / regulatory domain** — use US on the Pi to match the US-only XIAO build.
 4. **Whether the Pi hands out DHCP leases** on that interface, and from what pool.
 
 ## Step 1 — Radio is alive
@@ -755,10 +773,9 @@ whether a Pi is ever involved.
 
 ## Tier 3 — the actual target scenario
 
-Swap Tier 2's "any Wi-Fi network" for the Pi's own local AP. Only meaningful once
-[`PI_SIDE.md`](PI_SIDE.md) item 0's AP-mode workaround (or an equivalent) is confirmed working on
-the real Pi — otherwise this is Tier 2 again with extra steps. Everything else is identical to
-Tier 2.
+Swap Tier 2's ordinary Wi-Fi uplink for the Pi's local Wi-Fi AP. This tests the
+separate relay-role path via the Pi's regular Wi-Fi. Direct HaLow STA attachment to the
+Pi was verified independently and is covered in [Part 2](#step-0--confirm-the-pi-side-first).
 
 ## Recording results (relay)
 

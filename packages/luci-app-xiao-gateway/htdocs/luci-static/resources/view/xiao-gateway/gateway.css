@@ -1,0 +1,142 @@
+.xiao-device-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+	gap: 1rem;
+}
+.xiao-device {
+	padding: 1rem;
+	margin: 0;
+	border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+	border-radius: .5rem;
+	overflow-wrap: anywhere;
+}
+.xiao-network .xiao-facts {
+	margin: .7rem 0 0;
+}
+.xiao-state {
+	display: inline-block;
+	border-radius: .3rem;
+	background: color-mix(in srgb, currentColor 10%, transparent);
+	padding: .22rem .5rem;
+	margin: .55rem 0 .75rem;
+}
+.xiao-facts {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: .3rem 1rem;
+	margin: 0 0 .75rem;
+}
+.xiao-facts dd {
+	margin: 0;
+}
+.xiao-form label {
+	display: grid;
+	gap: .25rem;
+}
+.xiao-form input {
+	width: 100%;
+	box-sizing: border-box;
+}
+.xiao-device details {
+	margin-top: .55rem;
+}
+.xiao-device summary {
+	cursor: pointer;
+}
+.xiao-page {
+	padding: clamp(.75rem, 2vw, 1.5rem);
+}
+.xiao-page-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: .75rem;
+	margin-bottom: 1rem;
+}
+.xiao-page .xiao-page-header h2,
+.xiao-page > h3,
+.xiao-page .xiao-device h3,
+.xiao-page .xiao-device h4 {
+	background: transparent;
+	color: inherit;
+	border: 0;
+	margin: 0;
+	padding: 0;
+}
+.xiao-page > h3 {
+	margin: 1rem 0 .6rem;
+}
+.xiao-setup summary,
+.xiao-setup-action {
+	display: inline-block;
+}
+.xiao-code {
+	container-type: inline-size;
+	margin: .75rem 0;
+	padding: 0;
+	border: 0;
+	min-inline-size: 0;
+}
+.xiao-code-row {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 4.5rem));
+	gap: .45rem;
+	margin-top: .45rem;
+}
+@container (min-width: 27rem) {
+	.xiao-code-row {
+		grid-template-columns: repeat(8, minmax(0, 4.5rem));
+	}
+}
+.xiao-page .xiao-form input.cbi-input-text {
+	border: 1px solid #89949d !important;
+	background-color: color-mix(in srgb, currentColor 7%, transparent) !important;
+	border-radius: .25rem;
+}
+.xiao-page .xiao-form input.cbi-input-text:focus-visible {
+	outline: 2px solid currentColor !important;
+	outline-offset: 2px;
+}
+.xiao-form .xiao-code-row input.cbi-input-text {
+	min-width: 0;
+	padding-inline: .25rem;
+	text-align: center;
+	font-family: monospace;
+}
+.xiao-form [hidden] {
+	display: none;
+}
+.xiao-pair-message {
+	margin-block: .6rem 0;
+	font-weight: 600;
+}
+.xiao-pair-message[data-state] {
+	border-inline-start: 3px solid currentColor;
+	padding-inline-start: .65rem;
+}
+.xiao-https {
+	margin: 0 0 .8rem;
+}
+.xiao-mode-clients {
+	max-width: 900px;
+	margin: 1rem auto 0;
+}
+.xiao-mode-clients ul {
+	list-style: none;
+	margin: .5rem 0 0 .4rem;
+	padding: 0 0 0 1rem;
+	border-inline-start: 2px solid currentColor;
+}
+.xiao-mode-clients li {
+	position: relative;
+	padding-block: .35rem;
+	overflow-wrap: anywhere;
+}
+.xiao-mode-clients li::before {
+	content: '';
+	position: absolute;
+	inset-inline-start: -1rem;
+	top: 1em;
+	width: .65rem;
+	border-top: 2px solid currentColor;
+}

@@ -3,6 +3,10 @@
 Where this project is, what's next, and the decisions that shouldn't be re-made. **Start here if
 you're picking the project back up.**
 
+The next hardware milestone is a portable XIAO leaf. Use the alpha firmware as the baseline for
+enclosure fit, battery runtime, and antenna placement. Verify that the OLED remains readable and
+the BOOT button, USB recovery, and 5 V radio supply remain accessible in the assembled node.
+
 - **2026-09-10 review:** [`PROJECT_REVIEW_2026-09-10.md`](PROJECT_REVIEW_2026-09-10.md)
   contains the code, routing, security and optimization audit, prioritized implementation stages,
   and acceptance tests. Recommendations are pending implementation; its new build/host checks
@@ -11,7 +15,10 @@ you're picking the project back up.**
 - Companion docs: [`HARDWARE.md`](HARDWARE.md) (what to buy, how to build one, how to bring it up),
   [`PI_SIDE.md`](PI_SIDE.md) (the other end of the link)
 - Architecture diagram and repo layout: [`../README.md`](../README.md)
-- **Last updated:** 2026-09-11. Stages A-D complete, Stage E mostly so - every finding scoped to
+- **2026-12-08 Pi bench:** The XIAO in STA mode works directly with the published OpenMANET 1.8.1
+  CM4 SPI image. The fresh image starts a HaLow AP before the wizard runs. Work on this topology
+  stays in the XIAO project. [Bench results](PI_SIDE.md#cm4-bench-result)
+- **2026-09-11 review status:** Stages A-D complete, Stage E mostly so - every finding scoped to
   its concrete, demonstrable bug and verified on real hardware or (F16) locally, see the "2026-09-10
   review tracker" section below for the full per-finding story. Secure boot/flash encryption (F14
   production profile) is a deliberate no - see that item's own entry for the cost/benefit reasoning.
@@ -47,11 +54,10 @@ default `-Og` (~145 KB, and it applies to esp-halow's vendored hostapd/wpa_suppl
 as to this project's own code) and gzipping the embedded web UI (33,694 bytes). The slot now has
 more headroom than it did before AP mode landed.
 
-**First hardware bring-up is under way.** Steps 1 and 4 have passed on a real XIAO ESP32-S3 +
-WM6108: the MM6108 answers over SPI with its version banner, and the SoftAP leases addresses and
-serves the web UI. A compiling build proves the code is internally consistent against the real
-APIs; it does not prove the radio associates, DHCP completes, or NAT and the CoT relay pass
-traffic. Everything remaining in the checklist below is hardware-only from here.
+**Direct Pi attachment is bench-verified.** The XIAO associated with SAE, received DHCP, and
+forwarded client traffic to the Pi LAN. It reconnected after a Pi HaLow radio restart.
+Multicast crossed both interfaces in packet captures. Live ATAK delivery, a full cold boot
+and multiple leaves remain to be verified. [Bench results](PI_SIDE.md#cm4-bench-result)
 
 **Stability confirmed under real, concurrent load.** Running off a PC's USB cable (no Pi present)
 with a phone associated to the SoftAP and the HaLow radio initialized and periodically scanning,
@@ -394,8 +400,10 @@ errors, zero warnings, binary size unchanged at 41% free. Not yet verified on ha
       (`DATAPATH_RETRY_INTERVAL_MS = 3000`) in addition to the existing wake-on-reconnect: once
       `s_datapath_up` is set the task still parks on `portMAX_DELAY` and self-deletes exactly as
       before (that resource-reclaim behavior is unchanged), but until then it retries every 3s on its
-      own regardless of uplink transitions. Safe to retry blindly - `ip_forward_nat_init()`,
-      `cot_relay_start()` and `dns_forward_start()` are all idempotent, cheap, state-setting calls
+      own while the uplink has an IP. The CM4 bench exposed the need for that readiness check:
+      the first retry ran before HaLow association and DHCP, and the task exited after initializing
+      the CoT membership and DHCP options too early. `ip_forward_nat_init()`, `cot_relay_start()`
+      and `dns_forward_start()` are idempotent state-setting calls
       that already treat "already running" as success (confirmed by reading `ip_forward_nat.c` before
       relying on it, not assumed). Verified with a real build (zero errors/warnings) and a full
       reboot of both physical nodes: role client and role relay both came up clean, HaLow AP + Wi-Fi
@@ -1187,16 +1195,68 @@ CoT is XML; budget a few KB whether you string-build or pull in a formatter.
 
 ### 4. Captive portal and mDNS
 
-Today a user must *know* to browse to `172.16.50.1`.
+An operator should be able to commission a node from a phone and manage it from the
+OpenMANET network after deployment. The current XIAO offers authenticated uplink
+management as a per-node opt-in. It uses a self-signed certificate without an IP
+Subject Alternative Name. The operator reported that the iPhone could not open
+management, while a laptop reached the local HTTPS service. Discovery alone cannot
+fix certificate trust.
 
-- **mDNS** (`xiao-gw.local`) — small, ESP-IDF ships the component. Works well on iOS/macOS,
-  unevenly on Android.
-- **Captive portal DNS** — a DNS responder on the SoftAP answering every query with the node's own
-  address, so joining the Wi-Fi pops the config page. This is the one that actually solves it, on
-  every platform, and it's the standard ESP-IDF pattern.
+- **Phone setup and field management.** Design a phone-tested HTTPS path with a trusted
+  certificate that matches its address or name. Evaluate one trusted management endpoint
+  on the base station that verifies each enrolled XIAO's identity. Direct node management
+  remains useful when the base station is unavailable. Exercise login, config changes and
+  reboot from the mesh side with two deployed leaves.
+- **Cable-free ownership.** Replace the routine serial setup-code step with a unique
+  per-device enrollment code provisioned before deployment, or a deliberate local pairing
+  action. A borrowed or retired node needs a documented recovery path. Keep first
+  ownership protected by a device-specific proof and require sign-in for ongoing management.
+- **Discovery.** Use a unique node hostname and resolve it from the Pi's client LAN.
+  Evaluate mDNS on a shared link and Pi-side DNS for routed access. Announcing a
+  `.local` name does not by itself make it discoverable across the XIAO's NAT.
 
-Worth doing *after* auth: a captive portal landing on a login screen is a much better first-run
-experience than one landing on an open config form.
+#### OpenMANET companion package
+
+Start with an optional LuCI app distributed as an OpenWrt package. The first page
+should show the configured Morse mesh interface, allow an operator to add or reuse
+a same-channel leaf AP, and show its associated stations and DHCP leases. Apply
+wireless changes only on explicit request. Preserve the existing mesh settings and
+verify both interfaces after reload. The supported hardware check belongs at
+runtime so the package can build across OpenMANET targets.
+
+The LuCI package includes per-device enrollment and the first authenticated
+management action, renaming a node. The helper verifies the enrolled XIAO's
+certificate before contacting its management API. A bench test on stock CM4
+confirmed enrollment and rename from LuCI over HaLow. A separate reboot test
+confirmed that the saved name survived. Validate the operator's HTTPS session
+and actual config changes from iPhone Safari. Firmware upload is a later milestone.
+
+OpenMANET documents its packages feed as the route for add-on contributions. Use
+a hashed source archive and validate builds across supported targets before
+submitting the package. The Operator Terminal on port 8080 has application-defined
+routes. An entry there would require a separate upstream integration unless the
+maintainers identify an extension point. Coordinate wizard behavior separately:
+the current wizard can remove a manually added leaf AP during a wireless reset.
+[OpenMANET package contribution guidelines](https://github.com/OpenMANET/packages/blob/24.10/CONTRIBUTING.md)
+
+### Shared OpenMANET client subnet
+
+Keep the home LAN as the MeshGate uplink. The target for an optional bridge mode is
+one OpenMANET client pool across the Pi AP and the XIAO APs. Each phone, laptop, and
+XIAO keeps its own address. The Pi supplies DHCP. The existing routed XIAO mode remains
+available for standalone and fallback deployments.
+
+A DHCP relay alone cannot make off-link same-subnet clients reachable. Evaluate a real
+Layer 2 path first. The pinned Morse SDK exposes `mmwlan_sta_args.use_4addr`, and the
+OpenWrt Morse AP configuration maps `wds` to `wds_sta=1`. This provides a bench path
+without a Pi firmware fork. The XIAO still needs to forward client frames between native
+Wi-Fi and HaLow with their source MACs intact.
+
+Start with one leaf and a test AP. Require the Pi to lease distinct addresses to two
+clients behind the leaf, then verify peer-to-peer unicast, ARP, multicast, and reconnect.
+Repeat across two leaves before testing SSID reuse and roaming. The existing direct
+STA and standalone relay modes have independent DHCP/NAT paths.
+[OpenWrt wireless options](https://openwrt.org/docs/guide-user/network/wifi/basic)
 
 ### 5. Multi-group CoT relay
 
@@ -1362,7 +1422,8 @@ real hardware. Procedure and pass/fail criteria for each is in
       a device on a leaf's own SoftAP that this project's dev machine has no network path to. Don't
       tick this box until that's confirmed.
 - [ ] **Tier 3** - the actual target scenario: swap "any Wi-Fi network" for the Pi's own local AP.
-      Only meaningful once item 0's AP-mode workaround is confirmed on the real Pi.
+      This exercises the relay's ordinary Wi-Fi uplink. Direct XIAO HaLow STA attachment to the
+      Pi has its own [bench result](PI_SIDE.md#cm4-bench-result).
 
 #### What the first relay run proved (2026-08-17)
 
@@ -2030,12 +2091,20 @@ Recorded so they don't get "fixed" by accident.
 
 ## Open questions
 
-All Pi-side, all tracked in [`PI_SIDE.md`](PI_SIDE.md). **Top of the list as of 2026-08-16:**
-whether any current OpenMANET role still exposes a HaLow radio in plain AP mode at all — reading
-OpenMANET's own docs, the "HaLow AP wizard" appears to have been removed, and every HaLow radio is
-now described identically as a `10.41.0.0/16` backbone member. If that holds, it blocks association
-**more fundamentally** than the regulatory domain does, on any Pi, not just once a second one joins
-— see `PI_SIDE.md` "Still to verify" item 0 for the citations and what to check on a real Pi before
-trusting the rest of this list. Below that: the AP's security mode, DHCP scope and whether it offers
-DNS, the regulatory domain (**this one blocks association outright**), and mesh-point + AP
-concurrency once a second Pi joins.
+The fresh OpenMANET 1.8.1 image has a working HaLow AP path. Its setup wizard reserves
+HaLow for mesh. Adding an AP interface through OpenWrt on the configured MeshGate kept
+the 802.11s interface active on the same channel and passed leaf traffic to the Internet.
+Traffic with a second mesh peer remains to be tested. [MeshGate bench result](PI_SIDE.md#meshgate-with-a-leaf-facing-ap)
+
+### All-HaLow relay
+
+A Pi → XIAO A → XIAO B chain over HaLow would require A to maintain a HaLow STA uplink to the
+Pi and a HaLow AP for B at the same time. Both current XIAO roles use one HaLow network
+interface. The existing relay pairs its HaLow AP with an ordinary Wi-Fi STA uplink.
+
+Morse documents same-channel STA + AP operation in its WLAN API. The pinned ESP32 component's
+low-level header also exposes a separate alpha S1G Relay API, which can return unsupported
+when disabled at build time. For the STA + AP approach, first prove simultaneous association
+and AP service on the existing XIAO hardware with a stock Pi. Then verify traffic arrives and
+leaves on the intended virtual interfaces before adding provisioning, addressing, forwarding
+and reconnect support. [Morse AP API](https://morsemicro.github.io/mm-iot-sdk/framework/doc/html/group__MMWLAN__AP.html)

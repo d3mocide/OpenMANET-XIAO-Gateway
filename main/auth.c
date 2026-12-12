@@ -9,8 +9,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "mbedtls/md.h"
+#include "mbedtls/sha256.h"
 
 #include "provisioning.h"
+#include "tls_identity.h"
 
 static const char *TAG = "auth";
 
@@ -294,14 +296,8 @@ esp_err_t auth_init(gw_config_t *cfg)
         if (save_err != ESP_OK) {
             ESP_LOGW(TAG, "failed to persist onboarding window state: %s", esp_err_to_name(save_err));
         }
-        if (open_now) {
-            char secret_hex[AUTH_SETUP_SECRET_HEX_LEN + 1];
-            if (auth_get_setup_secret_hex(secret_hex, sizeof(secret_hex))) {
-                ESP_LOGI(TAG, "onboarding open - device setup code: %s", secret_hex);
-                ESP_LOGI(TAG, "present this to claim admin ownership - also available any time via "
-                              "'gwcfg-show-setup-secret' while onboarding stays open");
-            }
-        }
+        if (open_now)
+            ESP_LOGI(TAG, "onboarding open - use the display or gwcfg-show-setup-secret");
     }
 
     return ESP_OK;
@@ -492,7 +488,7 @@ void auth_begin_password_salt(char *salt_hex_out, uint32_t *iterations_out)
 }
 
 auth_set_password_result_t auth_commit_password(const char *stored_key_hex, const char *setup_secret_hex,
-                                                  char *token_hex_out)
+                                                 bool paired_uplink, char *token_hex_out)
 {
     /* First-ownership claim (review finding F03,
      * design/PROJECT_REVIEW_2026-09-10.md) checked *before* the pending
@@ -503,14 +499,15 @@ auth_set_password_result_t auth_commit_password(const char *stored_key_hex, cons
      * even with the correct secret - fail with AUTH_SET_NO_PENDING_SALT
      * instead. A locked-out operator with the right code in hand should
      * never see that. */
-    if (!auth_password_is_set()) {
+    bool first_owner = !auth_password_is_set();
+    uint8_t given[sizeof(s_cfg->auth.setup_secret)];
+    if (first_owner) {
         provisioning_config_lock();
         uint8_t expected[sizeof(s_cfg->auth.setup_secret)];
         memcpy(expected, s_cfg->auth.setup_secret, sizeof(expected));
         bool open = s_cfg->auth.onboarding_open;
         provisioning_config_unlock();
 
-        uint8_t given[sizeof(expected)];
         bool secret_ok = open && hex_to_bytes(setup_secret_hex, given, sizeof(given)) &&
                           constant_time_equal(expected, given, sizeof(expected));
         if (!secret_ok) {
@@ -548,11 +545,19 @@ auth_set_password_result_t auth_commit_password(const char *stored_key_hex, cons
     gw_config_t work;
     provisioning_config_lock();
     memcpy(&work, s_cfg, sizeof(work));
+    if (first_owner && (work.auth.password_set || !work.auth.onboarding_open ||
+                       !constant_time_equal(work.auth.setup_secret, given, sizeof(given)))) {
+        provisioning_config_unlock();
+        return AUTH_SET_BAD_SETUP_SECRET;
+    }
 
     memcpy(work.auth.salt, salt_copy, sizeof(work.auth.salt));
     work.auth.iterations = iterations_copy;
     memcpy(work.auth.stored_key, stored_key, sizeof(work.auth.stored_key));
     work.auth.password_set = true;
+    if (first_owner && paired_uplink) {
+        work.allow_uplink_management = true;
+    }
     /* Real ownership is established now - close onboarding for good and
      * drop the secret rather than leave it sitting unused in NVS. A plain
      * reboot must not reopen it (same acceptance criterion auth_init()'s
@@ -615,6 +620,33 @@ bool auth_get_setup_secret_hex(char *out, size_t out_size)
         return false;
     }
     bytes_to_hex(secret, sizeof(secret), out);
+    return true;
+}
+
+bool auth_get_pairing_proof(char out[65])
+{
+    /* The Pi verifies this against the certificate from its TLS handshake
+     * before transmitting credentials. The code is a 128-bit random key. */
+    const uint8_t domain[] = "xiao-pair-v1";
+    uint8_t message[sizeof(domain) - 1 + 32];
+    memcpy(message, domain, sizeof(domain) - 1);
+    size_t cert_size = 0;
+    const uint8_t *cert = tls_identity_get_cert_der(&cert_size);
+    if (!cert || mbedtls_sha256(cert, cert_size, message + sizeof(domain) - 1, 0) != 0) {
+        return false;
+    }
+
+    uint8_t secret[sizeof(s_cfg->auth.setup_secret)];
+    provisioning_config_lock();
+    bool open = !s_cfg->auth.password_set && s_cfg->auth.onboarding_open;
+    memcpy(secret, s_cfg->auth.setup_secret, sizeof(secret));
+    provisioning_config_unlock();
+    uint8_t mac[32];
+    if (!open || mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), secret,
+                               sizeof(secret), message, sizeof(message), mac) != 0) {
+        return false;
+    }
+    bytes_to_hex(mac, sizeof(mac), out);
     return true;
 }
 

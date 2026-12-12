@@ -6,6 +6,7 @@
 #include "web_ui.h"
 
 #include "auth.h"
+#include "node_display.h"
 #include "chip_temp.h"
 #include "cot_relay.h"
 #include "downlink_halow_ap.h"
@@ -20,6 +21,7 @@
 
 #include "cJSON.h"
 #include "esp_app_desc.h"
+#include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_https_server.h"
 #include "esp_log.h"
@@ -198,6 +200,72 @@ static bool host_is_self(httpd_req_t *req)
     return s_cfg != NULL && s_cfg->allow_uplink_management && host_matches_netif(req, uplink_netif());
 }
 
+/* Pairing temporarily admits only its three authentication endpoints and
+ * only from the node's uplink gateway. All other uplink access continues to
+ * require the saved allow_uplink_management setting. */
+static bool request_from_pairing_gateway(httpd_req_t *req)
+{
+    if (!node_display_pairing_active()) {
+        return false;
+    }
+    esp_netif_t *netif = uplink_netif();
+    esp_netif_ip_info_t ip;
+    uint32_t peer;
+    return netif != NULL && esp_netif_get_ip_info(netif, &ip) == ESP_OK &&
+           ip.gw.addr != 0 && peer_ipv4(req, &peer) && peer == ip.gw.addr &&
+           host_matches_netif(req, netif);
+}
+
+static esp_err_t send_management_denied_page(httpd_req_t *req)
+{
+    static const char page_template[] =
+        "<!doctype html><html lang='en'><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<title>Management access | XIAO HaLow Gateway</title><style>"
+        ":root{color-scheme:light dark}body{margin:0;min-height:100vh;display:grid;place-items:center;"
+        "background:#eaedf1;color:#171b21;font:1rem/1.5 system-ui}main{box-sizing:border-box;"
+        "width:min(92vw,30rem);padding:1.5rem;background:#fff;border-top:3px solid #c1662d}"
+        "header,a{font-family:monospace}header{color:#8a3b16}a{color:inherit}h1{font-size:1.4rem}"
+        "@media(prefers-color-scheme:dark){body{background:#12151a;color:#e8eaed}"
+        "main{background:#1a1f26}header{color:#e0924f}}</style>"
+        "<main><header>XIAO HaLow Gateway</header><h1>Connect to the local network</h1>"
+        "<p>Management access is unavailable from this connection.</p>%s"
+        "<p>For a certificate warning, verify the fingerprint with <code>gwcfg-show-cert</code> "
+        "on USB serial.</p></main></html>";
+
+    provisioning_config_lock();
+    bool is_relay = s_cfg != NULL && s_cfg->role == GW_ROLE_RELAY;
+    provisioning_config_unlock();
+    const char *instruction = is_relay
+        ? "Connect through a leaf joined to this relay's HaLow AP."
+        : "Join the XIAO's own Wi-Fi in your device settings.";
+    char detail[256];
+    esp_netif_ip_info_t ip_info;
+    if (s_softap_netif != NULL && esp_netif_get_ip_info(s_softap_netif, &ip_info) == ESP_OK &&
+        ip_info.ip.addr != 0) {
+        char ip[16];
+        snprintf(ip, sizeof(ip), IPSTR, IP2STR(&ip_info.ip));
+        snprintf(detail, sizeof(detail), "<p>%s Then open the gateway address.</p>"
+                 "<a href='https://%s/'>https://%s/</a>", instruction, ip, ip);
+    } else {
+        snprintf(detail, sizeof(detail), "<p>%s Then open its management address.</p>", instruction);
+    }
+
+    /* Keep the response in one send so the HaLow path can deliver this page
+     * without a series of separate TLS records. */
+    char *page = NULL;
+    int len = asprintf(&page, page_template, detail);
+    if (len < 0) {
+        return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "config is only reachable from the local Wi-Fi");
+    }
+    httpd_resp_set_status(req, "403 Forbidden");
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    esp_err_t err = httpd_resp_send(req, page, len);
+    free(page);
+    return err;
+}
+
 /* Guard for every handler. Returns true if the request should be refused,
  * having already sent the error response.
  *
@@ -227,7 +295,12 @@ static bool reject_if_remote(httpd_req_t *req)
         ESP_LOGW(TAG, "refused %s from outside the authorized subnet(s) (peer " IPSTR ")", req->uri,
                  IP2STR(&peer_ip));
     }
-    httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "config is only reachable from the local Wi-Fi");
+    if (req->method == HTTP_GET && req->uri[0] == '/' &&
+        (req->uri[1] == '\0' || req->uri[1] == '?')) {
+        send_management_denied_page(req);
+    } else {
+        httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "config is only reachable from the local Wi-Fi");
+    }
     return true;
 }
 
@@ -932,7 +1005,9 @@ static esp_err_t log_get_handler(httpd_req_t *req)
     }
 
     size_t cap = log_buffer_capacity() + 1;
-    char *buf = malloc(cap);
+    char *buf = heap_caps_malloc_prefer(cap, 2,
+                                      MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM,
+                                      MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
     if (buf == NULL) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
         return ESP_FAIL;
@@ -1332,7 +1407,8 @@ static bool get_json_hex_field(const cJSON *parent, const char *key, char *out, 
 
 static esp_err_t auth_status_get_handler(httpd_req_t *req)
 {
-    if (reject_if_remote(req)) {
+    bool pairing = request_from_pairing_gateway(req);
+    if (!pairing && reject_if_remote(req)) {
         return ESP_FAIL;
     }
 
@@ -1353,6 +1429,12 @@ static esp_err_t auth_status_get_handler(httpd_req_t *req)
      * password_set is still false, and the frontend has no other way to
      * tell those two "no password yet" states apart. */
     cJSON_AddBoolToObject(root, "onboarding_open", auth_onboarding_is_open());
+    if (pairing) {
+        char proof[65];
+        if (auth_get_pairing_proof(proof)) {
+            cJSON_AddStringToObject(root, "pairing_proof", proof);
+        }
+    }
     return send_auth_json(req, NULL, root);
 }
 
@@ -1476,7 +1558,7 @@ static esp_err_t auth_logout_post_handler(httpd_req_t *req)
  * is - see auth_require_session(). */
 static esp_err_t auth_new_salt_get_handler(httpd_req_t *req)
 {
-    if (reject_if_remote(req)) {
+    if (!request_from_pairing_gateway(req) && reject_if_remote(req)) {
         return ESP_FAIL;
     }
     if (auth_password_is_set() && auth_require_session(req)) {
@@ -1499,7 +1581,8 @@ static esp_err_t auth_new_salt_get_handler(httpd_req_t *req)
 
 static esp_err_t auth_password_post_handler(httpd_req_t *req)
 {
-    if (reject_if_remote(req) || reject_if_not_json(req)) {
+    bool pairing = request_from_pairing_gateway(req);
+    if ((!pairing && reject_if_remote(req)) || reject_if_not_json(req)) {
         return ESP_FAIL;
     }
     if (auth_password_is_set() && auth_require_session(req)) {
@@ -1526,7 +1609,8 @@ static esp_err_t auth_password_post_handler(httpd_req_t *req)
     }
 
     char token_hex[AUTH_TOKEN_HEX_LEN + 1];
-    switch (auth_commit_password(stored_key_hex, secret_present ? setup_secret_hex : NULL, token_hex)) {
+    switch (auth_commit_password(stored_key_hex, secret_present ? setup_secret_hex : NULL,
+                                 pairing, token_hex)) {
     case AUTH_SET_OK: {
         char cookie_buf[128];
         set_session_cookie(req, cookie_buf, sizeof(cookie_buf), token_hex);

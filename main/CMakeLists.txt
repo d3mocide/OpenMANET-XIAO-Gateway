@@ -11,6 +11,7 @@ idf_component_register(
         "web_ui.c"
         "status_led.c"
         "factory_reset.c"
+        "node_display.c"
         "log_buffer.c"
         "task_stats.c"
         "chip_temp.c"
@@ -48,6 +49,7 @@ idf_component_register(
         # PRIV_ because only chip_temp.c touches the driver header - app_main.c
         # and web_ui.c go through chip_temp.h's own wrapper.
         esp_driver_tsens
+        esp_driver_i2c
         # auth.c's login verification is one mbedtls_md_hmac(SHA256) call over
         # the stored credential and a nonce - MBEDTLS_MD_C and MBEDTLS_SHA256_C,
         # both unconditionally compiled into this IDF version (no sdkconfig gate
