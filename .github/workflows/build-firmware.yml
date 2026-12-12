@@ -259,6 +259,12 @@ jobs:
           restore-keys: |
             firmware-build-history-
 
+      - name: Stage published firmware for the stable channel
+        if: github.ref_type != 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/stage_flasher_release.py "$GITHUB_REPOSITORY" site
+
       - name: Merge build history (Releases vs Dev)
         run: |
           python3 - <<'EOF'
@@ -286,6 +292,13 @@ jobs:
           else:
               hist['devBuilds'] = [d for d in hist['devBuilds'] if d.get('id') != current['id']]
               hist['devBuilds'] = [current] + hist['devBuilds'][:1] # keep latest dev build
+
+          builds_to_cache = [current]
+          if os.path.isfile('site/published-release.json'):
+              with open('site/published-release.json', 'r') as f:
+                  published = json.load(f)
+              hist['releases'] = [published] + [r for r in hist['releases'] if r['id'] != published['id']][:3]
+              builds_to_cache.append(published)
 
           # Tag releases
           for idx, r in enumerate(hist['releases']):
@@ -332,12 +345,13 @@ jobs:
           with open('build_history/builds.json', 'w') as f:
               json.dump(index_data, f, indent=2)
 
-          current_build_dir = os.path.join('site', 'builds', current['id'])
-          hist_current_dir = os.path.join('build_history', 'builds', current['id'])
-          if os.path.isdir(current_build_dir):
-              if os.path.exists(hist_current_dir):
-                  shutil.rmtree(hist_current_dir)
-              shutil.copytree(current_build_dir, hist_current_dir)
+          for build in builds_to_cache:
+              build_dir = os.path.join('site', 'builds', build['id'])
+              cache_dir = os.path.join('build_history', 'builds', build['id'])
+              if os.path.isdir(build_dir):
+                  if os.path.exists(cache_dir):
+                      shutil.rmtree(cache_dir)
+                  shutil.copytree(build_dir, cache_dir)
 
           # Prune expired builds from build_history
           for item in os.listdir('build_history/builds'):
