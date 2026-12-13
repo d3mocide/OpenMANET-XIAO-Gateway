@@ -1,97 +1,78 @@
-# OpenMANET-XIAO-Gateway
+# OpenMANET XIAO Gateway
 
-Firmware for a Seeed XIAO ESP32-S3 + Seeed XIAO WM6108 (HaLow) node that acts as a mesh-connected
-access point for the [OpenMANET](https://github.com/d3mocide) project: phones/tablets/ATAK devices
-associate to the XIAO's local 2.4GHz Wi-Fi AP, and the XIAO relays their IP traffic — including
-ATAK Cursor-on-Target (CoT) multicast — over a HaLow uplink into the mesh via a Raspberry Pi
-node.
+A Seeed XIAO ESP32-S3 with a WM6108 HaLow board connects Wi-Fi clients to an OpenMANET Pi.
+The alpha firmware targets US 902–928 MHz hardware.
 
-> **US only, 902–928 MHz.** The HaLow board carries a **Quectel FGH100M-H** (Morse Micro MM6108
-> silicon), a 902–928 MHz module that Seeed document as North America only. The regulatory domain
-> is compiled in — `CONFIG_HALOW_COUNTRY_CODE="US"` — and there is deliberately no other build.
-> See [`design/HARDWARE.md`](design/HARDWARE.md) "Regulatory domain" for why the other eight
-> `mmregdb` regions can't work on this hardware and why they fail silently.
-
-```
-client (phone/tablet/ATAK) → Wi-Fi → XIAO SoftAP → IP fwd/NAT → HaLow STA → HaLow AP → Pi LAN
-```
-
-## Architecture
+[Web Flasher and setup tutorial](https://d3frag.net/OpenMANET-XIAO-Gateway/) ·
+[Download v0.1.0-alpha](https://github.com/d3mocide/OpenMANET-XIAO-Gateway/releases/tag/v0.1.0-alpha) ·
+[Release notes](RELEASE_NOTES.md)
 
 ```text
-Phone or tablet ── 2.4 GHz Wi-Fi ── XIAO SoftAP
-                                        │ NAT and CoT relay
-                                    XIAO HaLow STA
-                                        │ HaLow
-                                    Pi HaLow AP ── Pi LAN / wired clients
+Phone or laptop  ── 2.4 GHz Wi-Fi ──  XIAO leaf  ── HaLow ──  OpenMANET Pi
+                                      local DHCP + NAT         AP + Pi client LAN
 ```
 
-The XIAO serves DHCP on its SoftAP subnet and receives its HaLow uplink lease from the Pi.
-Phones behind the XIAO can initiate connections to Pi-side hosts through NAT. CoT multicast uses
-the XIAO's explicit relay. On the tested MeshGate, the Pi ran a HaLow AP alongside its mesh
-interface and forwarded client traffic to the Internet. Traffic through a second mesh peer
-remains unverified. [MeshGate bench result](design/PI_SIDE.md#meshgate-with-a-leaf-facing-ap)
-
-## Documentation
-
-**Connecting to OpenMANET?** Follow the [XIAO leaf setup guide](design/PI_SIDE.md#set-up-a-xiao-leaf-with-openmanet)
-for a fresh Pi image or an already configured MeshGate.
-
-| Doc | For |
-|---|---|
-| [`design/ROADMAP.md`](design/ROADMAP.md) | **Start here.** Status, build-order checklist, what isn't built yet, and the decisions that shouldn't be re-made. |
-| [`design/HARDWARE.md`](design/HARDWARE.md) | What to buy, how it goes together, the pin map — and the bring-up runbook for first power-on. |
-| [`design/PI_SIDE.md`](design/PI_SIDE.md) | The other end of the link: what's confirmed about the Pi and mesh, and what still needs checking on a real node. |
-
-[`CLAUDE.md`](CLAUDE.md) has the working rules for anyone (human or agent) changing the firmware.
+The Pi assigns the leaf a HaLow lease. The XIAO assigns addresses to clients on its own
+Wi-Fi subnet and forwards their traffic through NAT. The firmware also relays the
+configured Cursor-on-Target (CoT) multicast group. The XIAO joins the Pi as a HaLow station.
 
 ## Flashing (no toolchain needed)
 
-Open the [XIAO Gateway Web Flasher](https://d3frag.net/OpenMANET-XIAO-Gateway/) in desktop Chrome
-or Edge to choose a firmware release or development build. The same page walks through installing
-the optional LuCI extension and pairing a leaf. Set Wi-Fi credentials on the node after flashing.
-See the [alpha release notes](RELEASE_NOTES.md) for the tested hardware and topology.
+1. Fit both antennas and plug the XIAO into a desktop computer with a USB data cable.
+2. Open the Web Flasher in Chrome or Edge, choose the tagged alpha, and select
+   **Connect & flash**. Leave the erase option off to preserve a configured node.
+3. Prepare the Pi’s HaLow AP and follow the setup path for your leaf. The tested base was
+   a CM4 on stock OpenMANET 1.8.1 with the WM1302 carrier and Wio-WM6108 SPI radio.
+   [Pi setup guide](design/PI_SIDE.md#set-up-a-xiao-leaf-with-openmanet)
 
-The workflow builds one binary, **US / 902-928 MHz**, with `CONFIG_HALOW_COUNTRY_CODE="US"` baked in
-from `sdkconfig.defaults` (a build-time value the device can't be told at runtime). There is no
-region picker, because there is nothing to pick: the XIAO HaLow board carries a Quectel
-**FGH100M-H**, a 902-928 MHz part whose board-calibration file - `bcf_fgh100mhaamd.bin`, the one
-`CONFIG_MM_BCF_FILE` pins - is named "FGH100M-H (US)" in Morse Micro's own `morse-firmware`
-manifest, and Seeed document the board as North America only.
+## Configuring a node
 
-This repo used to build nine regions off `mmregdb`'s channel tables. That was checking the channel
-plan without checking the radio or the calibration data behind it: four of those regions have
-channels outside the module's band (EU and IN entirely, GB and KR partly), two have no BCF entry at
-all (CA, GB), and only US ships real calibration data. Every one of those failures is silent. See
-`design/HARDWARE.md` "Regulatory domain" for the evidence and the per-region table.
+| Setup | First claim |
+| --- | --- |
+| **With an OLED** | Save the HaLow AP credentials over USB and reboot. Once the Pi gives the leaf a lease, briefly press BOOT to start pairing and enter the displayed code in LuCI. |
+| **Without an OLED** | Read the USB setup code in the flasher. Join `xiao-gateway-xxxx` with Wi-Fi password `openmanet`, open `https://172.16.50.1/`, and create an admin password. Then set the Pi’s HaLow credentials on the XIAO. |
 
-**One-time setup this repo still needs**: GitHub Pages must be enabled with source "GitHub
-Actions" (repo Settings → Pages) before the workflow's deploy step will succeed - it isn't
-something a push can turn on by itself.
+The XIAO uses a self-signed certificate. Check it against `gwcfg-show-cert` over USB.
+Read the setup code with `gwcfg-show-setup-secret` at 115200 baud if you use a serial
+terminal. Enter the Pi’s **HaLow AP** credentials in client mode and select its security mode.
+The alpha supports open, OWE, and SAE. Save and reboot to apply wireless changes.
 
-## Status
+### Manage an enrolled node over OpenMANET
 
-The release build uses ESP-IDF v5.5.6 and Morse Micro's HaLow component `2.11.2-esp32-2`.
+Install the optional `luci-app-xiao-gateway` package and open **Services → XIAO Gateways**
+over HTTPS. LuCI shows the leaf’s lease and can pair it from the OLED or enroll a previously
+claimed leaf using its TLS fingerprint. [LuCI installation and enrollment](packages/luci-app-xiao-gateway/README.md)
 
-- **Direct XIAO-to-Pi HaLow is verified with stock OpenMANET 1.8.1.** The fresh
-  `rpi4-mm6108-spi` image on a CM4 with the Seeed WM1302 HAT and Wio-WM6108 starts a US
-  HaLow AP with SAE before running the setup wizard. The XIAO joins as a station and uses
-  DHCP. A client on the XIAO's SoftAP reached the Pi by ping, HTTP and DNS, and recovered
-  after a Pi radio restart. This topology uses the published OpenMANET image and requires
-  no downstream Pi build. Leave the wizard untouched for this test, since it configures
-  HaLow for mesh. See [Pi setup and bench results](design/PI_SIDE.md#cm4-bench-result).
-- **Standalone XIAO relay + leaf is also bench-tested.** The relay uses regular Wi-Fi
-  upstream and serves the leaf over HaLow. See [Node roles](#node-roles-client-and-relay).
-- **Remaining hardware checks** include live ATAK delivery, full cold boot, and multiple
-  leaves on the Pi. The XIAO's FGH100M-H radio build is US-only.
-- **Web UI authentication is built and confirmed on hardware; OTA delivery is not.** The config
-  page forces a password on first use (no default/shared login) - see `design/ROADMAP.md` "Not
-  built yet" item 1. OTA was blocked on auth landing first and is next.
+For direct node management, enable **Allow management from this node’s uplink** on a claimed
+XIAO. Connect to the Pi’s **client LAN**, open the leaf’s HaLow address over HTTPS, and use
+the XIAO admin password. [Wired management and dual Ethernet](design/PI_SIDE.md#manage-from-the-pis-client-lan)
+
+### Node roles: client and relay
+
+- **Client (default)** serves a local 2.4 GHz Wi-Fi AP and joins a HaLow AP on a Pi or a relay.
+- **Relay** joins an ordinary Wi-Fi AP upstream and serves HaLow downstream. Leaves behind
+  it use static HaLow addresses. Configure both radios before switching roles.
+  [Relay setup](design/HARDWARE.md#configure-a-relay-and-leaf)
+
+An all-HaLow chain would require simultaneous station and AP operation on the intermediate
+XIAO. This firmware supports one HaLow network interface per XIAO.
+[All-HaLow relay investigation](design/ROADMAP.md#all-halow-relay)
+
+## Diagnosing a node
+
+- **No USB port or repeated resets** — check the data cable, direct USB power, and the HAT’s
+  5 V and ground connections.
+- **Slow blink** — check the Pi’s AP, SSID, security, and country profile.
+- **Double blink** — check DHCP on the Pi’s HaLow client network.
+- **Locked out** — hold BOOT for five seconds while the node runs to clear its settings.
+
+Use `gwcfg-status`, `gwcfg-radio`, and `gwcfg-scan` at 115200 baud for more detail.
+[Hardware and bring-up runbook](design/HARDWARE.md#part-2--bring-up-runbook)
 
 ## Building
 
-Requires [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/get-started/)
-v5.4.4+ (`morsemicro/halow`'s own minimum) with the ESP32-S3 target.
+Use [ESP-IDF 5.5.6](https://docs.espressif.com/projects/esp-idf/en/v5.5.6/esp32s3/get-started/)
+for the same toolchain as the release.
 
 ```sh
 idf.py set-target esp32s3
@@ -99,241 +80,15 @@ idf.py build
 idf.py -p <PORT> flash monitor
 ```
 
-The `morsemicro/halow` component is pulled automatically from the ESP Component Registry via
-`main/idf_component.yml` on first build.
+CMake fetches the pinned Morse Micro HaLow component. The PlatformIO project is for code
+navigation. Use ESP-IDF to build and flash binaries.
 
-### Editing in PlatformIO (VS Code)
+## Documentation
 
-`platformio.ini` is checked in so the PlatformIO VS Code extension gives real IntelliSense
-(accurate per-file includes/defines from `compile_commands.json`) across the whole tree,
-including the vendored `morsemicro/halow` component. First run downloads
-`espressif32@6.12.0` (ESP-IDF 5.5.0 plus its own toolchain) into `~/.platformio` - no separate
-ESP-IDF install needed for this, and it's self-contained per machine, so the same
-`platformio.ini` works unmodified on any PC with the extension (or the `pio` CLI) installed.
-
-**`pio run` cannot fully build this project - use it for editing/navigation only, and keep using
-`idf.py build`/`idf.py flash` above (what CI verifies) for real firmware.** PlatformIO's ESP-IDF
-integration doesn't run CMake's own build graph - it reads CMake's configure-time output, then
-recompiles everything itself via SCons - so any `add_custom_command()`/`target_add_binary_data()`
-step never executes under `pio run`. `pio_embed_generated_binaries.py` (a `pre:` extra_script)
-replicates the two mechanical, well-understood instances of that this project has (the minified
-web UI, and the HaLow firmware/BCF blobs) precisely so IntelliSense sees those files too, but the
-`morselib` component goes further - it merges two archives with `ar -M` and then runs Morse's own
-`librarymangler.py` to rename internal symbols against a protected list (almost certainly to keep
-their vendored hostap/wpa_supplicant fork's symbols from colliding with ESP-IDF's own
-`esp_wifi`/`wpa_supplicant`). Replicating *that* without matching it exactly risks a binary that
-links and flashes but has silently wrong radio-stack symbols - worse than the clean build failure
-`pio run` gives today - so it's deliberately left alone. `pio run` fails at
-`Generating project linker script .pio/build/xiao_esp32s3/sections.ld` for this reason; that's
-expected.
-
-## Configuring a node
-
-Config (uplink SSID/PSK/security, local SoftAP SSID/PSK/subnet, node id, CoT multicast
-group/port) is stored in NVS, not hardcoded. On first boot (or after a factory reset) it falls back
-to placeholder defaults - open uplink, SoftAP on `172.16.50.0/24` named `xiao-gateway-xxxx`, node id
-`xiao-gw-xxxx`, where `xxxx` is four hex characters from that specific chip's factory-burned MAC
-address (`esp_efuse_mac_get_default()`), not a value stored anywhere. Every unit gets a different,
-stable `xxxx` out of the box - scan for Wi-Fi networks to find it, or read it off the serial console
-(`gwcfg-show`) or the boot log - so multiple factory-fresh nodes never show up as the same AP. Two
-ways to change either default, both writing to the same config - use whichever's convenient:
-
-**Web UI** (no cable needed): connect to the device's own Wi-Fi (`xiao-gateway-xxxx` /
-`openmanet` by default), then browse to `https://172.16.50.1/`. The gateway uses a
-self-signed certificate. Compare the browser's certificate fingerprint with `gwcfg-show-cert`
-over USB serial before trusting it. If your browser cannot accept the certificate, USB serial
-can configure the same settings. Passwords are never shown back to you. Leave a password
-field blank to keep its current value.
-
-**Serial console** (`idf.py monitor`, or any terminal at the same USB-Serial-JTAG port):
-
-```
-xiao-gw> gwcfg-show
-xiao-gw> gwcfg-set-uplink <ssid> <psk|-> <open|owe|sae>
-xiao-gw> gwcfg-set-softap <ssid> <psk|-> [channel]
-xiao-gw> gwcfg-set-node <node_id>
-xiao-gw> gwcfg-save
-```
-
-(HaLow has no WPA2-PSK mode - only open, OWE, or SAE. There's no uplink channel option either:
-HaLow picks a channel from the regulatory domain set by `CONFIG_HALOW_COUNTRY_CODE`, a build-time
-Kconfig value, not something set here or in the web UI.)
-
-Reboot after saving (either transport) for uplink/SoftAP changes to take effect.
-
-### Manage an enrolled node over OpenMANET
-
-While setting up a node, claim it and set its admin password. Then enable **Allow
-management from this node's uplink** under **Wireless → Node Role**, save, and reboot.
-From the Pi's client LAN, use the node's HaLow lease address with HTTPS and sign in
-with the node's admin password. The Pi's DHCP lease list identifies the current
-address. The node's own Wi-Fi still provides local access. Uplink management uses
-the same self-signed certificate as the local page. See the [phone and field
-management roadmap](design/ROADMAP.md#4-captive-portal-and-mdns) for the remaining
-enrollment, discovery, and certificate work.
-
-### Node roles: client and relay
-
-One firmware image, one config field (`gwcfg-set-role client|relay`, or the web UI's Node → Role) -
-never a separate build. Every image carries both roles' code; `role` just picks which bring-up path
-`app_main()` takes at boot, exactly like any other stored setting.
-
-- **client** (the default for every factory-fresh or factory-reset node, and everything described
-  above) - local SoftAP for phones/ATAK devices, HaLow STA uplink to a Pi's (or a relay's) HaLow AP.
-- **relay** - joins an ordinary Wi-Fi AP as a station and runs a HaLow AP for client-role
-  XIAOs. The ordinary Wi-Fi AP can be on the Pi or on a separate network. A two-XIAO setup
-  with an ordinary Wi-Fi uplink has passed association, NAT and multicast on the bench.
-  See the [relay bring-up procedure](design/HARDWARE.md#tier-0--does-the-halow-ap-come-up-at-all).
-
-An **all-HaLow chain** (Pi → intermediate XIAO → leaf XIAO) is not implemented in this firmware.
-It would require the intermediate XIAO to join the Pi as a HaLow STA and serve the next leaf
-as a HaLow AP on the same radio. The current ESP32 integration has one HaLow network
-interface per node. See the [all-HaLow relay investigation](design/ROADMAP.md#all-halow-relay).
-
-#### Setting up a relay + leaf pair
-
-**Configure the relay first, entirely while it's still reachable as a client.** The config struct
-always holds both roles' fields regardless of which is active, so nothing stops you from filling in
-the relay-only fields before switching `role` - and you should, because once a node becomes a relay
-its local SoftAP goes away and it stops being a network anything can just join.
-
-On the node that will become the relay, while still connected to its default SoftAP
-(`xiao-gateway-xxxx` / `openmanet`) at `https://172.16.50.1/`:
-
-1. Fill in the Wi-Fi uplink section (SSID/password of whatever AP it'll join) and the HaLow AP
-   section (SSID/security/passphrase/op-class/channel). Get legal (op-class, channel) values for
-   this build's region from the serial console first - `gwcfg-list-halow-channels` isn't in the web
-   UI yet.
-2. Set Role to "relay" in the same form.
-3. Click Save once - the form POSTs every section together, so this single save persists the
-   relay's Wi-Fi-uplink config, HaLow-AP config, and the role change all at once.
-4. Reboot.
-
-Equivalently, over the console:
-
-```
-xiao-gw> gwcfg-set-wifi-uplink <target-ssid> <psk|->
-xiao-gw> gwcfg-list-halow-channels
-xiao-gw> gwcfg-set-halow-ap <ssid> <psk|-> <open|sae> <op_class> <s1g_chan_num>
-xiao-gw> gwcfg-set-role relay
-xiao-gw> gwcfg-save
-```
-
-It comes back up already configured: SoftAP gone, native Wi-Fi joining the target AP, HaLow
-advertising as an AP - no second round of setup needed after the reboot.
-
-Then configure each leaf exactly like any other client-role node (see above), pointing its uplink
-at the relay's HaLow SSID instead of a Pi's, with one addition: since a relay's HaLow AP runs no
-DHCP server (see `design/ROADMAP.md` item 8 for why), give it a static address in that subnet too:
-
-```
-xiao-gw> gwcfg-set-uplink <relay-halow-ssid> <psk|-> <open|sae>
-xiao-gw> gwcfg-set-uplink-static-ip <ip> <gateway> <netmask>
-xiao-gw> gwcfg-save
-```
-
-#### Reconfiguring a relay later
-
-A leaf's SoftAP is always there, unaffected by any of this - reconfigure it exactly like before, any
-time. A deployed relay is harder to reach, since it no longer runs a phone-joinable AP. Three ways
-back in, easiest first:
-
-1. **A leaf already associated to it.** Its traffic is NAT'd behind its own static IP in the relay's
-   HaLow AP subnet, which *is* in-subnet from the relay's point of view - so a phone behind that leaf
-   can browse straight to the relay's HaLow AP address (its configured `ip`, default
-   `172.16.60.1`) and reach the relay's web UI through it.
-2. **USB serial console.** Always works regardless of role - the reliable fallback if no leaf is up
-   yet, or you don't have one handy.
-3. **Physical recovery, if the above aren't available or the config is simply wrong**: hold the
-   **BOOT button for 5 seconds**. This resets *all* config to defaults, including `role` back to
-   `client` - so a relay you can't otherwise reach is one button-hold away from a node you can join
-   over its own SoftAP again, the same recovery path any other node has.
-
-There's no dedicated "always reachable regardless of role" management path yet (a small local AP on
-the relay's own native radio, run concurrently with its Wi-Fi uplink, would add one) - not built
-because the workflow above already covers first-time setup, and it's only ongoing field
-reconfiguration that would benefit from it.
-
-## Diagnosing a node
-
-The bring-up instruments, in the order you'd reach for them - full procedure in
-[`design/HARDWARE.md`](design/HARDWARE.md).
-
-**The on-board LED**, which needs neither a cable nor a phone:
-
-| Pattern | Meaning |
-|---|---|
-| Fast triple-blink | HaLow radio never initialized - check wiring/pins/BCF |
-| Slow blink (1 Hz) | Radio up, not associated |
-| Double-blink | Associated, but no DHCP lease |
-| Solid | Uplink up |
-
-(On a relay-role node the LED reflects the *Wi-Fi* uplink to the Pi, not the HaLow AP - there's no
-"radio never initialized" case for the native Wi-Fi radio, so the fast triple-blink pattern is
-never used there.)
-
-**The web UI's status panel** reports the same link state in words, plus uplink RSSI, both
-interfaces' IPs, SoftAP client count, whether the CoT relay started, uptime, free heap and the
-baked-in region. It also has a **scan** button and a **device log** view.
-
-**Serial console**, when the SoftAP itself isn't cooperating:
-
-```
-xiao-gw> gwcfg-status    # link state, RSSI, IPs, relay state, region
-xiao-gw> gwcfg-scan      # which HaLow APs are audible, and on what channel
-xiao-gw> gwcfg-radio     # HaLow BCF/firmware versions - proves SPI to the module works
-xiao-gw> gwcfg-tasks     # per-task stack headroom - the early warning for a crash-reboot loop
-```
-
-**Forgot the SoftAP password, or otherwise locked out?** Hold the **BOOT button for 5 seconds**
-while the node is running (the LED acknowledges after ~1.5s; release to cancel). Config returns to
-defaults and the node reboots. Note this is a runtime hold - holding BOOT at power-on puts the chip
-in the ROM bootloader instead.
-
-## Repo layout
-
-```
-main/
-├── app_main.c          entrypoint: wires everything below together
-├── board.h              XIAO pin assignments (status LED, BOOT button) + HaLow pin collisions
-├── gw_config.h          shared config structs (role/uplink/softap/wifi_uplink/halow_ap/CoT/node)
-├── provisioning.c       NVS-backed config load/save + gwcfg-* console commands
-├── uplink_halow.c       HaLow STA uplink via morsemicro/halow, reconnect/backoff, scan, RSSI (client role)
-├── downlink_softap.c    local 2.4GHz SoftAP + DHCP for phones/tablets/ATAK devices (client role)
-├── uplink_wifi.c        native 2.4GHz esp_wifi STA uplink to the Pi's local AP (relay role)
-├── downlink_halow_ap.c  HaLow radio in AP mode for other XIAOs to join (relay role) - confirmed on
-                        real hardware (leaf associates, NAT + CoT relay come up behind it)
-├── dns_forward.c        DNS forwarding on the relay's downlink for statically-addressed HaLow leaves
-├── dns_parse.c          pure DNS message parsing pulled out of dns_forward.c - host-testable, no
-                        ESP-IDF dependency (main/host_tests/test_dns_parse.c)
-├── ip_forward_nat.c     DNS propagation + uplink as default route + NAPT on the downlink netif
-├── cot_relay.c          ATAK CoT multicast relay (239.2.3.1:6969) between both netifs
-├── cot_validate.c       pure destination/loopback checks pulled out of cot_relay.c - host-testable,
-                        no ESP-IDF dependency (main/host_tests/test_cot_validate.c)
-├── net_validate.c       pure subnet/security-mode validation pulled out of provisioning.c -
-                        host-testable, no ESP-IDF dependency (main/host_tests/test_net_validate.c)
-├── status_led.c         on-board LED as a link-state indicator (no cable, no phone needed)
-├── factory_reset.c      BOOT-button hold restores default config
-├── log_buffer.c         in-RAM ring of recent logs, served at /api/log
-├── task_stats.c         per-task stack headroom, served at /api/tasks and by gwcfg-tasks
-├── chip_temp.c          ESP32-S3 die temperature, surfaced in /api/status
-├── link_history.c       30s-sampled RSSI history ring for the web UI's uplink sparkline
-├── heap_guard.c         PSRAM + combined-heap monitor; sheds CoT then pauses SoftAP DHCP under pressure
-├── auth.c               challenge-response web UI login: sessions, lockout, first-use password set
-├── web_ui.c             on-device HTTPS config UI (same NVS config as gwcfg-*)
-├── web_ui.html          embedded into the firmware image, not a separate filesystem
-└── minify_web_ui.py     build step: strips comments/indentation from the *embedded copy* of
-                        web_ui.html and gzips it (52,818 -> 10,668 bytes), leaving
-                        the source file commented; web_ui.c serves it with
-                        Content-Encoding: gzip
-partitions.csv           dual-OTA: 2x 3MB app slots + otadata + 64K coredump (app is at 0x20000)
-docs/
-└── index.html           ESP Web Tools browser flasher page (single US build)
-.github/workflows/
-└── build-firmware.yml   builds the firmware + deploys docs/ to GitHub Pages on push
-design/
-├── ROADMAP.md           status, checklist, what's not built yet, settled decisions
-├── HARDWARE.md          BOM, pin map, antennas, power + the bring-up runbook
-└── PI_SIDE.md           the Pi/mesh end of the link: confirmed vs. still to verify
-CLAUDE.md                working rules for anyone changing the firmware
-```
+| Guide | Use it for |
+| --- | --- |
+| [Hardware](design/HARDWARE.md) | Parts, pinout, OLED, power, and troubleshooting. |
+| [Pi setup](design/PI_SIDE.md#set-up-a-xiao-leaf-with-openmanet) | Stock OpenMANET, MeshGate access points, and DHCP. |
+| [LuCI package](packages/luci-app-xiao-gateway/README.md) | Install, pair, enroll, and build the extension. |
+| [Roadmap](design/ROADMAP.md) | Alpha qualification, portable-node work, and known limits. |
+| [Engineering log](design/ENGINEERING_LOG.md) | Dated bring-up evidence and implementation decisions. |

@@ -7,8 +7,8 @@ HaLow uplink into an OpenMANET mesh via a Raspberry Pi.
 The HaLow module is a **Quectel FGH100M-H** (Morse Micro MM6108 silicon): **902–928 MHz, US only,
 one build**. Don't add regions — see the `CONFIG_HALOW_COUNTRY_CODE` entry below.
 
-Read [`design/ROADMAP.md`](design/ROADMAP.md) first. It has current status, the build-order
-checklist, what isn't built yet, and the settled decisions.
+Read [the roadmap](design/ROADMAP.md) for current status and the
+[engineering log](design/ENGINEERING_LOG.md) for measured results and implementation details.
 
 ## The rule that matters most
 
@@ -50,7 +50,7 @@ than trust.
 
 ## Building and verifying
 
-Requires ESP-IDF **v5.4.4+** (`morsemicro/halow`'s own floor); v5.5.1 is what's verified.
+Use **ESP-IDF v5.5.6** to match the alpha release build.
 
 ```sh
 idf.py set-target esp32s3
@@ -65,15 +65,12 @@ idf.py build
 - CI builds every push to `main` and every PR (one US build — see the region note below), in the
   official `espressif/idf` Docker image.
 
-Current baseline: zero errors, zero warnings, binary ~1.77 MB (`0x1c6100`), 41% free in the 3 MB app
-slot. That is 178 KB below the ~1.92 MB / 36% it sat at through the GW_ROLE_RELAY work, from `-Os`
-(~145 KB) plus the gzipped web UI (33,694 bytes) - see `design/ROADMAP.md` "Status at a glance". (The
-1% since taken back is PSRAM init code + `heap_guard.c`, noise next to the margin this slot has.)
+The alpha application is 1,949,216 bytes, leaving about 38% of its 3 MiB app slot available.
 
 ## Things that look like cleanup but aren't
 
-Each of these has a reason recorded in `design/ROADMAP.md` under "Settled decisions". Don't undo
-them without reading it.
+See [the engineering decisions](design/ENGINEERING_LOG.md#settled-decisions) before changing
+these assumptions.
 
 - **The auth design needs a bundled ~2 KB SHA-256/HMAC in `web_ui.html`.** `crypto.subtle` is only
   available in secure contexts and `http://172.16.50.1` is not one — switching to WebCrypto gives
@@ -114,19 +111,17 @@ them without reading it.
   of a field* changes. Stored config is discarded on mismatch, which is deliberate.
 - **New GPIO goes in `main/board.h`** and must not collide with the `CONFIG_MM_*` pins (1, 2, 3, 4,
   5, 7, 8, 9).
-- **Never log a passphrase.** `/api/log` serves the log ring over HTTP, and `GET /api/config` never
+- **Never log a passphrase.** `/api/log` serves the log ring over HTTPS, and `GET /api/config` never
   echoes passwords back. Keep both true.
-- **Update `design/ROADMAP.md`** when a checklist step passes or a feature lands. Keep it
-  present-tense — historical narrative belongs in git history, not the doc.
+- **Update `design/ROADMAP.md`** when a release milestone or remaining priority changes.
+  Add dated bench results to `design/ENGINEERING_LOG.md`.
 - **Update `design/PI_SIDE.md`** whenever something about the Pi gets confirmed, and cite how.
 
 ## Layout
 
 ```
-main/           firmware (see README.md for the per-file table)
-design/         ROADMAP.md, HARDWARE.md, PI_SIDE.md — three docs, no more
-docs/           the ESP Web Tools browser flasher page (deployed to GitHub Pages)
+main/           ESP-IDF firmware and host tests
+design/         hardware, OpenMANET setup, roadmap, and engineering references
+docs/           GitHub Pages flasher and setup guide
+packages/       optional LuCI extension
 ```
-
-`design/` deliberately holds exactly three documents. Content that doesn't fit one of them probably
-belongs in a code comment or a commit message.

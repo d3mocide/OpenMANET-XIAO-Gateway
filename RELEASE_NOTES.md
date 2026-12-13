@@ -22,6 +22,10 @@ underruns, 23,076 out of 23,077 successful forwarded pings, zero HTTPS probe fai
 continuous USB telemetry and firmware uptime. The minimum internal SRAM since boot was 66 KiB,
 and the smallest sampled largest block was 36 KiB. This test covered one stationary leaf.
 
+The released image passed a clean flash on a second XIAO. It joined the Pi, enrolled in
+LuCI through the headless setup flow, and retained its settings and admin password after
+reboot. The separate OLED pairing test used a display-equipped leaf.
+
 Range, portable battery life, multiple leaves under concurrent load, and sustained higher
 throughput are follow-up tests. XIAOs associate with the Pi as HaLow stations. The standalone
 relay role is available separately in the same image and currently uses static addressing on

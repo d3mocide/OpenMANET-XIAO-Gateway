@@ -1,15 +1,14 @@
 # Hardware and bring-up
 
-What to buy, how it goes together, and how to prove it works — in that order, because that's the
-order you'll do it in.
+The alpha image targets the XIAO ESP32-S3 and Seeed XIAO WM6108. Check the pinout
+and power before attaching peripherals.
 
-Read this before flashing. The firmware's radio configuration is board-specific and compiled in;
-if the physical hardware differs from what's below, the HaLow radio will not come up and the
-failure looks like a software problem.
+[Parts](#bill-of-materials) · [Pin assignment](#pin-assignment) ·
+[OLED](#oled-status-and-pairing-display) · [Power](#power) ·
+[Bring-up](#part-2--bring-up-runbook) · [Standalone relay](#configure-a-relay-and-leaf)
 
-- Companion docs: [`ROADMAP.md`](ROADMAP.md) (status, what's next),
-  [`PI_SIDE.md`](PI_SIDE.md) (the other end of the link)
-- **Last updated:** 2026-08-30
+For flashing and connecting to OpenMANET, see the [Web Flasher](https://d3frag.net/OpenMANET-XIAO-Gateway/)
+and [Pi setup guide](PI_SIDE.md#set-up-a-xiao-leaf-with-openmanet).
 
 ---
 
@@ -22,7 +21,7 @@ failure looks like a software problem.
 | MCU | **Seeed Studio XIAO ESP32-S3** | Not the C3/C6/C5 XIAO. The pin map, the BCF file and the SoftAP support all assume S3. |
 | HaLow radio | **Seeed XIAO WM6108** (Quectel FGH100M-H, Morse Micro MM6108) | The HaLow expansion board that mates with the XIAO footprint. **902–928 MHz — US only**; see "Regulatory domain". |
 | Antenna | 2.4 GHz antenna for the XIAO (supplied with it) **and** a sub-GHz antenna for the HaLow board | Two separate radios, two separate antennas. |
-| Power | USB-C, or a 3.7 V LiPo on the XIAO's battery pads | See "Power" below. |
+| Power | USB-C data cable and 5 V supply | Battery-only operation remains under qualification. |
 | Client devices | Any 2.4 GHz Wi-Fi phone/tablet (ATAK EUDs) | Nothing special required. |
 
 ### Three names for one thing
@@ -227,7 +226,7 @@ the driver pointed at pins another peripheral is driving.
 ### Adding a GPS
 
 A GPS is the obvious candidate for the free pins, and it fits — this is the "real GPS" option in
-[`ROADMAP.md`](ROADMAP.md)'s self-beacon section.
+[the self-beacon notes](ENGINEERING_LOG.md#3-self-beacon--the-nodes-own-cot).
 
 An **ATGM336H** (or any NMEA-over-UART module: NEO-6M/8M, L76K) needs exactly what's available:
 
@@ -270,8 +269,8 @@ below spends pads the others need:
   the bus cleanly to a second, slower device (SD init typically starts at ~400kHz) needs to be
   proven on a bench before it's trusted, not assumed from "SPI supports multiple slaves."
   If the actual need is more log/config storage rather than literally an SD card, the ~1.81MB
-  unallocated past the dual-OTA partitions (see `ROADMAP.md`'s OTA section) gets there with a
-  SPIFFS/FAT partition and zero GPIO cost - see `ROADMAP.md` item 9.
+  unallocated past the dual-OTA partitions (see the engineering log’s OTA section) gets there with a
+  SPIFFS/FAT partition and zero GPIO cost - see the engineering log’s persistent log storage notes.
 
 ## Assembly
 
@@ -318,17 +317,17 @@ core would power up over 3V3 — SPI works, `gwcfg-radio` prints versions — wh
 have no supply at all. The symptom is a scan that finds nothing and a link that never associates:
 identical to a region mismatch or a missing antenna, and step 1 of bring-up would pass.
 
-This is untested on hardware and is the first thing to check before trusting a battery build. If it
-proves out, the options are a 5 V boost into the 5V pad, or lifting FB2 and feeding `MOD_5V` from
-3V3 — legal against the 3.0 V minimum, at the cost of PA headroom. Do not simply bridge 3V3 to the
-XIAO's 5V pad: that back-feeds the board's charger and regulator input.
+The breadboard radio joined after its 5 V jumper was connected. Battery-only
+operation remains unverified. Qualify the radio’s 5 V supply during transmit
+before measuring runtime. Keep the XIAO’s 3V3 and VBUS rails separate to prevent
+back-feeding its charger and regulator.
 
 [fgh-spec]: https://files.seeedstudio.com/wiki/wifi_halow/res/Quectel_FGH100M-H_Short-Range_Module_Specification_V1.0.0_Preliminary_20241018.pdf
 
 Budget for the HaLow radio drawing meaningfully more than a bare XIAO, particularly while
 transmitting. The XIAO's 3V3 regulator is good for roughly 700 mA total, which is the ceiling any
 added peripheral shares with the radio. The firmware currently does **no** power management at all — no light sleep, no duty
-cycling, no battery voltage sensing. See [`ROADMAP.md`](ROADMAP.md) for what a power pass would
+cycling, no battery voltage sensing. See [the power notes](ENGINEERING_LOG.md#6-power-management) for what a power pass would
 involve. Irrelevant for a first hardware test; not irrelevant for a deployment.
 
 ## Regulatory domain
@@ -373,7 +372,7 @@ meaningfully easier as the mesh grows past one hop.
 **It also compounds with this project's memory headroom, not independently of it.** lwIP's pbuf
 allocations are shared, unreserved heap across every netif and consumer on this device (see
 `main/heap_guard.h` and the "Memory headroom: PSRAM + heap guard" row in
-[`ROADMAP.md`](ROADMAP.md)'s "What's implemented"). A wider channel raises the ceiling on how fast
+[the implementation log](ENGINEERING_LOG.md#whats-implemented)). A wider channel raises the ceiling on how fast
 the radio can hand packets to lwIP in a burst, which raises the ceiling on how big that burst can
 get before `heap_guard.c`'s shedding kicks in. Choosing a narrow channel is a second, free layer of
 the same defense - it caps the burst at the source instead of only reacting to it after the fact.
@@ -381,7 +380,7 @@ the same defense - it caps the burst at the source instead of only reacting to i
 Reserve 4/8 MHz for a short, uncontested hop where the extra throughput is actually usable (e.g. a
 relay sitting a few meters from its Pi) and range/obstruction margin isn't the binding constraint.
 
-**Confirmed on real hardware 2026-08-30** (see `ROADMAP.md`'s "Sixth Aug 30 finding"): the bench
+**Confirmed on real hardware 2026-08-30** (see the sixth August 30 entry in the engineering log): the bench
 relay/leaf pair now runs `op_class 69, s1g_chan_num 26` (915.000 MHz, 2 MHz) rather than the 8 MHz
 config it started on. Beyond the range/heap-pressure reasoning above, this also turned out to make
 scan/discovery unambiguous - at 8 MHz the leaf's `gwcfg-scan` reported the same AP as two separate
@@ -453,31 +452,22 @@ genuinely down.
 The first time this firmware meets real hardware: what to run, what a pass looks like, and how to
 tell two identical-looking failures apart.
 
-The checklist in [`ROADMAP.md`](ROADMAP.md) tracks *whether* each step has passed. This is *how*.
-**The step numbers are the same in both documents** — one list, two views of it. Keep them that way
-when either changes; a "step 5 passed" note that means different things in different files is worse
-than no note.
+The [engineering checklist](ENGINEERING_LOG.md#build-order-checklist) records the results
+of these numbered tests. Start with the [Pi setup guide](PI_SIDE.md#set-up-a-xiao-leaf-with-openmanet)
+if you only need to connect a leaf.
 
 **Prerequisites:** the node assembled as above with both antennas fitted, and a Pi running its
 HaLow radio in AP mode ([`PI_SIDE.md`](PI_SIDE.md)).
-
-**On the first flash of an `-Os` build, re-run steps 1 and 4 even though `ROADMAP.md` already ticks
-them.** They passed at `-Og`; the size pass changed codegen everywhere, morselib's SPI shims
-included. Five minutes here keeps an unrelated failure later from looking like a regression in
-whatever you were actually testing.
 
 ## The instruments you have
 
 | Instrument | Reach for it when | Needs |
 |---|---|---|
 | **Status LED** | You're looking at the node and want to know how far it got | Nothing |
-| **Web UI** at `http://172.16.50.1/` | You want detail: state, RSSI, IPs, client count, logs, scan | A phone/laptop on the node's Wi-Fi |
+| **Web UI** at `https://172.16.50.1/` | You want detail: state, RSSI, IPs, client count, logs, scan | A phone/laptop on the node's Wi-Fi |
 | **Serial console** (`idf.py monitor`) | The SoftAP itself isn't working, or you want a scan table | USB-C cable |
 
-The page itself is served gzipped — `main/web_ui.c` sets `Content-Encoding: gzip` over the
-compressed asset the build embeds. Browsers handle that invisibly; bare `curl` doesn't advertise
-gzip, so `curl http://172.16.50.1/` dumps compressed bytes into your terminal. Use
-`curl --compressed`. The `/api/*` JSON endpoints are served uncompressed and need no flag.
+For HTTPS diagnostics, check the node certificate against `gwcfg-show-cert` over USB.
 
 ### LED patterns
 
@@ -603,26 +593,12 @@ test.
    characters from that unit's factory-burned MAC, so it's unique per node; see
    `main/provisioning.c`).
 2. You should get a `172.16.50.x` address.
-3. Browse to `http://172.16.50.1/`.
-4. **First visit on a never-claimed device**: the page forces a password-set form before anything
-   else works (`main/auth.c`/`.h`, review finding F03) — there is no default or shared admin login.
-   The form also asks for a one-time **Setup Code**, which the SoftAP/web UI side can never show you
-   itself (that would defeat its purpose: proving you have physical USB access to the device, not
-   merely Wi-Fi range, before you can claim it). Get the code one of three ways, in order of
-   convenience:
-   - The web flasher page (`docs/index.html`, deployed to GitHub Pages) has a **Read Setup Code
-     from Device** button that reads it straight off the USB serial connection via Web Serial - no
-     terminal needed. Works any time the device is plugged in and running this firmware, not just
-     right after flashing.
-   - `gwcfg-show-setup-secret` over a serial terminal (115200 baud) - re-readable any time the
-     window is still open, not just at boot.
-   - The one-time `device setup code: ...` line logged the first time an unclaimed device boots.
-
-   The claim window is a boot count, not a wall-clock timeout (`AUTH_ONBOARDING_BOOT_BUDGET`, 10
-   boots, `main/auth.c`) — it survives being left unclaimed for a while, but closes for good after
-   that many boots and does not reopen on its own. `gwcfg-reopen-onboarding` (physically-present
-   console access only) issues a fresh code if that happens before the device is ever claimed; once
-   a password is set, neither this nor the setup code applies again — ordinary sign-in takes over.
+3. Browse to `https://172.16.50.1/`.
+4. Check the self-signed certificate’s fingerprint with `gwcfg-show-cert` over USB.
+5. For the first claim, use **Read setup code** in the [Web Flasher](https://d3frag.net/OpenMANET-XIAO-Gateway/#setup-code)
+   or run `gwcfg-show-setup-secret` on USB serial at 115200 baud. Enter the code and
+   choose an admin password. If the setup window has closed on an unclaimed node,
+   run `gwcfg-reopen-onboarding` to issue a new code.
 
 That is the whole of step 4: the SoftAP, its DHCP server and the web UI, with the uplink out of the
 picture. Everything from here needs the uplink `up`.
@@ -701,7 +677,7 @@ same job.
 
 ## Recording results
 
-Tick the checklist in [`ROADMAP.md`](ROADMAP.md) as steps pass, and move anything learned about the
+Record results in [the engineering log](ENGINEERING_LOG.md) as steps pass, and move anything learned about the
 Pi into [`PI_SIDE.md`](PI_SIDE.md)'s confirmed section — those open items are what block anyone
 else from repeating this.
 
@@ -709,16 +685,37 @@ else from repeating this.
 
 # Part 3 — GW_ROLE_RELAY bring-up
 
-Everything above is Part 2's runbook for the original design: one XIAO, one Pi. This part is for
-`GW_ROLE_RELAY` (`design/ROADMAP.md` item 8) — untested on real hardware as of the design landing,
-because Morse Micro's own HaLow AP-mode API is marked "ALPHA NOTICE: under development." Same
-philosophy as Part 2: cheapest, most isolated test first, so a failure narrows down instead of
-leaving three things to suspect at once.
+Relay mode uses ordinary Wi-Fi upstream and serves a HaLow access point. Two
+XIAOs passed the [standalone relay bench test](ENGINEERING_LOG.md#what-the-sep-11-stability-soak-proved).
+A five-second BOOT hold resets a running relay to client mode and restores its local Wi-Fi.
 
-The reassuring part going in: **the recovery path from Part 2 covers a relay too.** A 5-second BOOT
-hold runs `provisioning_get_defaults()` regardless of role, which sets `role` back to
-`GW_ROLE_CLIENT` along with everything else — so the worst case testing a relay is a factory reset
-away from a node you can reach over its own SoftAP again, exactly as if it had never been touched.
+## Configure a relay and leaf
+
+Configure both radios while the relay candidate still runs as a client. From
+its local web UI, enter the Wi-Fi uplink and HaLow AP settings, change the role
+to **Relay**, then save and reboot. The USB console sequence is equivalent.
+
+```text
+gwcfg-set-wifi-uplink "<Wi-Fi SSID>" "<passphrase>"
+gwcfg-list-halow-channels
+gwcfg-set-halow-ap "<HaLow SSID>" "<passphrase>" sae <op_class> <channel>
+gwcfg-set-role relay
+gwcfg-save
+```
+
+After reboot, the relay joins the upstream Wi-Fi and starts its HaLow AP. On the
+leaf, set the relay's HaLow SSID and passphrase, then assign an unused static
+address in the relay's HaLow subnet. The relay defaults to `172.16.60.1/24`.
+
+```text
+gwcfg-set-uplink "<HaLow SSID>" "<passphrase>" sae
+gwcfg-set-uplink-static-ip <leaf-ip> <relay-ip> <netmask>
+gwcfg-save
+```
+
+Reboot the leaf and verify connectivity. To reach the relay's HTTPS UI, join the
+Wi-Fi of an associated leaf and open the relay's HaLow address. USB serial
+provides local recovery for either role.
 
 ## Tier 0 — does the HaLow AP come up at all
 
@@ -779,6 +776,6 @@ Pi was verified independently and is covered in [Part 2](#step-0--confirm-the-pi
 
 ## Recording results (relay)
 
-Same as Part 2: tick `design/ROADMAP.md` item 8's checkboxes as tiers pass, and note anything
+Same as Part 2: record results with the relay notes in `design/ENGINEERING_LOG.md` as tiers pass, and note anything
 learned about the alpha AP-mode API's real behavior — timing, failure modes, anything Morse Micro's
 docs don't cover — since nobody else has run this against real S3+MM6108 hardware yet either.

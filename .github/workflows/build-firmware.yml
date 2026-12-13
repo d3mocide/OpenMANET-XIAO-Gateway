@@ -327,7 +327,13 @@ jobs:
           # Copy default manifest to root manifest.json
           default_manifest_src = os.path.join('site', 'builds', default_id, 'manifest.json')
           if os.path.exists(default_manifest_src):
-              shutil.copyfile(default_manifest_src, 'site/manifest.json')
+              with open(default_manifest_src, 'r') as f:
+                  default_manifest = json.load(f)
+              for board in default_manifest['builds']:
+                  for part in board['parts']:
+                      part['path'] = f"builds/{default_id}/{part['path']}"
+              with open('site/manifest.json', 'w') as f:
+                  json.dump(default_manifest, f, indent=2)
 
           index_data = {
               'latestRelease': hist['releases'][0]['version'] if hist['releases'] else None,
@@ -369,7 +375,7 @@ jobs:
           key: firmware-build-history-${{ github.run_id }}
 
       - name: Add flasher page
-        run: cp docs/index.html site/
+        run: cp docs/index.html docs/flasher.css docs/flasher.js site/
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0

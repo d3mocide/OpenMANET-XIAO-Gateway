@@ -1,118 +1,74 @@
 # XIAO Gateways for OpenMANET
 
-Optional LuCI app for a stock OpenMANET Pi. Open **Services → XIAO Gateways**
-after installing the package. The page shows an existing Morse HaLow AP and
-matches associated stations to DHCP leases. On a MeshGate with an active Morse
-mesh interface and no HaLow AP, it can add a same-channel SAE AP on `ahwlan`.
+Install the optional LuCI package on the Pi to see and manage XIAO leaves.
+The alpha package was tested on stock OpenMANET 1.8.1 on a CM4 with the WM6108 SPI radio.
 
-Use wired management when applying a wireless change. LuCI checks management
-connectivity after the apply. Verify AP association and a DHCP lease separately.
-The OpenMANET wizard can remove the leaf AP when it resets wireless settings.
+## Install
 
-On OpenMANET, the **XIAO Gateways** widget on **Home** shows enrolled and
-connected XIAOs and the leaf AP. The package installs a reversible hook into
-the OpenMANET Home template. **Status → Overview** also has a card that refreshes with LuCI's
-status page. It shows the leaf AP, the number of associated stations, and
-each station's DHCP address and signal. **Open XIAO Gateways** links to setup.
-The card counts AP stations. **Managed XIAOs** in the Services page lists the
-devices you have enrolled.
+1. Download the `aarch64_cortex-a72` package from the
+   [alpha release](https://github.com/d3mocide/OpenMANET-XIAO-Gateway/releases/tag/v0.1.0-alpha).
+2. In the Pi’s LuCI, open **System → Software → Upload Package** and install the `.ipk`.
+3. Open **Services → XIAO Gateways** over HTTPS.
+
+**Home** shows enrolled and connected XIAOs. Expand **Mode** for live HaLow connections.
+**Status → Overview** shows stations on the leaf AP, including their lease and signal
+when available. A lease can outlast a station’s association.
+
+Installation preserves the Pi’s wireless settings. If an active Morse MeshGate has
+only a mesh interface, use **Add and apply** over the Pi’s wired client LAN to add a
+same-channel SAE AP on `ahwlan`. LuCI rolls back the change if it cannot confirm
+management connectivity. Refresh after the radio starts. The OpenMANET setup wizard
+can remove the added AP when it resets wireless.
 
 ## Enroll and manage a XIAO
 
+First give the leaf the Pi’s HaLow settings and confirm that it has a DHCP lease.
+[Pi and XIAO setup](../../design/PI_SIDE.md#set-up-a-xiao-leaf-with-openmanet)
+
 ### Pair using the OLED
 
-1. Connect the XIAO to the Pi's HaLow AP and wait for the OLED to show an IP.
-2. Open **Services → XIAO Gateways** over HTTPS. Find the device by its IP
-   and open **Pair from the OLED**.
-3. Press and release the XIAO's BOOT button for about half a second. Enter
-   both rows of the displayed code and choose a new XIAO admin password.
-4. Select **Pair XIAO**. The Pi verifies the node's certificate against a
-   proof of the displayed code, sets the password on the XIAO, and enrolls
-   it. The OLED pairing window closes after five minutes or when pairing finishes.
-   If it expires, briefly press BOOT again and use the new code.
+1. Find the unclaimed leaf by its lease in **Services → XIAO Gateways**.
+2. Press and release BOOT on the XIAO for about half a second. The display shows the code
+   for five minutes.
+3. Open **Pair from the OLED**, enter the eight four-character groups, and set a new
+   admin password. Select **Pair XIAO** and wait for confirmation.
 
-Pairing starts after the device joins HaLow. Joining the Pi from a clean image
-without entering the HaLow network settings is a separate provisioning step.
-The regular status screen shows the node name, link, IP and RSSI. Battery
-readout requires a separate measurement circuit.
-
-The local USB console's `gwcfg-reopen-onboarding` command also opens the OLED
-pairing window on an unclaimed node with a working display.
+The Pi verifies the device’s TLS certificate using the displayed code, sets the XIAO
+password, and enrolls the leaf. Briefly press BOOT again to get a new code if it expires.
 
 ### Enroll an already claimed node
 
-1. Provision the XIAO as a HaLow leaf and verify it has a Pi DHCP lease.
-   Follow the [XIAO setup guide](../../design/PI_SIDE.md#set-up-a-xiao-leaf-with-openmanet).
-2. Claim the device and set its admin password. Enable uplink management
-   on the XIAO and read its TLS fingerprint using `gwcfg-show-cert` over USB.
-3. Open **Services → XIAO Gateways** in LuCI over HTTPS. Under **Enroll a
-   XIAO**, verify the station MAC address and enter the certificate
+1. Claim the XIAO on its own Wi-Fi using the USB setup code. In its web UI, enable
+   **Allow management from this node’s uplink**, then save and reboot.
+2. Run `gwcfg-show-cert` on the XIAO’s USB console to get its certificate fingerprint.
+3. In LuCI, open **Enroll an already claimed XIAO** for the correct station. Enter the
    fingerprint and the XIAO admin password.
-4. To rename an enrolled node, enter its new node name and admin password,
-   then choose **Save node name**. The Pi reads the saved name back from the
-   device.
 
-The Pi uses the current DHCP lease to locate the node and verifies the pinned
-certificate before authenticating. Its registry stores the MAC, fingerprint,
-node name, and time of the last authenticated operation. The node password is
-required per operation and is kept out of the registry. A DHCP lease can outlast
-a connection, so the address alone does not indicate that a node is online.
+For a rename, enter the new name and the node password, then select **Save node name**.
+LuCI reads the saved name back from the node. The Pi records the MAC, TLS fingerprint,
+name, and last successful verification. Enter the password per operation.
 
 ## Build from an OpenMANET tree
 
-Use a configured OpenMANET 24.10 build tree with its LuCI and OpenMANET feeds
-installed. The package includes an architecture-specific rpcd helper built with
-the OpenMANET Go host toolchain.
-Copy this package into the build tree's `package/` directory, select
-`luci-app-xiao-gateway` as a module, then build it.
+Use a configured OpenMANET 24.10 build tree with the LuCI and OpenMANET feeds. Copy
+this directory into `package/`, select `luci-app-xiao-gateway` as a module, then build it.
 
 ```sh
 make package/luci-app-xiao-gateway/compile V=s
 ```
 
-Install the resulting `.ipk` on the Pi with `opkg install /tmp/<package>.ipk`
-or upload it in **LuCI → System → Software**. It adds a LuCI menu, a view,
-and access rules for wireless configuration, station status and enrollment.
-Installing it leaves the wireless settings in place.
-
-From the XIAO Gateway repo, run the view tests with:
+To build the alpha’s Pi package with Go and the OpenMANET packaging tool, use
+[`scripts/build-luci-ipk.sh`](../../scripts/build-luci-ipk.sh). For local tests, from the
+gateway repository run:
 
 ```sh
 node --test packages/luci-app-xiao-gateway/tests/leaf.test.cjs
+(cd packages/luci-app-xiao-gateway/src && go test ./...)
 ```
-
-See the [roadmap](../../design/ROADMAP.md#openmanet-companion-package) for
-phone setup and further remote management.
 
 ## CM4 bench validation
 
-Bench package `0.1.0-bench5` was installed on the Pi. The Home widget appeared
-and the XIAO Gateways page listed the pairing form for the connected leaf.
-The Pi observed a physical-pairing window opened from the leaf's USB console.
-The initial claim timed out while the bench link was dropping packets. After
-repositioning the leaf, the operator paired it through LuCI using the OLED
-code. The Pi recorded `xiao-leaf-2` at `10.41.0.114` as fully enrolled.
-
-Bench package `0.1.0-bench4` was installed on the stock CM4. Its LuCI page
-rejected a mismatched certificate fingerprint, enrolled the real XIAO over
-HaLow, and saved a node name change. The USB console confirmed the change on the
-XIAO, and the original name was restored from LuCI. The upgrade preserved the
-wireless file byte-for-byte. Earlier tests of the same enrollment helper from
-the development laptop also rejected an incorrect password and verified that
-the new name persisted after a XIAO reboot and reconnection.
-
-Bench package `0.1.0-bench3` adds the Status → Overview card. On the same stock CM4,
-the card showed the existing leaf AP and the connected station's DHCP address,
-and its link opened the XIAO setup page. The upgrade preserved the wireless file
-byte-for-byte.
-
-Bench package `0.1.0-bench2` was installed on stock OpenMANET 1.8.1. The installed
-view displayed the existing HaLow AP, the associated XIAO, and its DHCP lease.
-With the original wireless file backed up, a mesh-only test profile was loaded
-and **Add and apply** created an SAE AP on the same channel. The mesh interface
-remained active in batman-adv, and the XIAO rejoined and answered pings. LuCI can
-reload before the radio is ready. Use **Refresh** after it starts to see the AP
-interface and station lease.
-
-This test had one OpenMANET base station and one XIAO. Traffic through a second
-mesh peer and builds across the full OpenMANET target matrix remain unverified.
+The OLED flow paired a display-equipped leaf, and the alpha’s headless setup enrolled a
+freshly flashed spare over HaLow. LuCI verified an authenticated rename. The spare kept
+its settings and admin password after reboot. The package upgrade preserved the Pi’s
+wireless settings. [Alpha release results](../../RELEASE_NOTES.md)
